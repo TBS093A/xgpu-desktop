@@ -1,0 +1,162 @@
+//! XGPU Desktop Tauri v2 library entrypoint wiring domain services to IPC commands & System Tray.
+
+pub mod config_store;
+pub mod domain;
+pub mod preflight;
+pub mod process_manager;
+pub mod release_sync;
+pub mod tray;
+
+use config_store::{config_file_path, load_config_from, save_config_to};
+use domain::{
+    AgentConfig, AgentStatusSnapshot, GpuSample, LogEntry, PreflightReport, ReleaseInfo, SyncResult,
+};
+use process_manager::AgentProcessManager;
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+
+struct AppState {
+    manager: AgentProcessManager,
+}
+
+#[tauri::command]
+fn get_config() -> AgentConfig {
+    load_config_from(&config_file_path())
+}
+
+#[tauri::command]
+fn save_config(config: AgentConfig) -> Result<AgentConfig, String> {
+    save_config_to(&config_file_path(), &config)?;
+    Ok(config)
+}
+
+#[tauri::command]
+async fn get_preflight() -> PreflightReport {
+    let cfg = load_config_from(&config_file_path());
+    preflight::run_preflight(&cfg).await
+}
+
+#[tauri::command]
+fn get_gpus() -> Vec<GpuSample> {
+    preflight::query_gpus()
+}
+
+#[tauri::command]
+fn get_agent_status(state: State<'_, AppState>) -> AgentStatusSnapshot {
+    state.manager.status()
+}
+
+#[tauri::command]
+fn get_agent_logs(state: State<'_, AppState>) -> Vec<LogEntry> {
+    state.manager.logs()
+}
+
+#[tauri::command]
+fn clear_agent_logs(state: State<'_, AppState>) {
+    state.manager.clear_logs();
+}
+
+#[tauri::command]
+async fn start_agent(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<AgentStatusSnapshot, String> {
+    let cfg = load_config_from(&config_file_path());
+    let log_app = app.clone();
+    let status = state
+        .manager
+        .start(&cfg, move |entry| {
+            let _ = log_app.emit("agent://log", entry);
+        })
+        .await?;
+    let _ = app.emit("agent://status", &status);
+    Ok(status)
+}
+
+#[tauri::command]
+async fn stop_agent(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<AgentStatusSnapshot, String> {
+    let status = state.manager.stop().await?;
+    let _ = app.emit("agent://status", &status);
+    Ok(status)
+}
+
+#[tauri::command]
+async fn check_agent_release() -> Result<ReleaseInfo, String> {
+    let cfg = load_config_from(&config_file_path());
+    release_sync::check_latest_release(&cfg.release_repo, cfg.include_prerelease).await
+}
+
+#[tauri::command]
+async fn sync_agent_release(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<SyncResult, String> {
+    let cfg = load_config_from(&config_file_path());
+    let release =
+        release_sync::check_latest_release(&cfg.release_repo, cfg.include_prerelease).await?;
+    // Stop running agent before swapping binary on Windows (avoids file lock errors).
+    let _ = state.manager.stop().await;
+    let res = release_sync::download_and_install_release(&release, None).await?;
+    let _ = app.emit("agent://status", state.manager.status());
+    Ok(res)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let manager = AgentProcessManager::default();
+    let tray_manager = manager.clone();
+
+    tauri::Builder::default()
+        .manage(AppState {
+            manager: manager.clone(),
+        })
+        .setup(move |app| {
+            tray::setup_tray(app.handle(), tray_manager.clone())?;
+
+            // Optional auto-start of the background agent on app launch.
+            let cfg = load_config_from(&config_file_path());
+            if cfg.auto_start_agent && !cfg.server_token.trim().is_empty() {
+                let mgr = manager.clone();
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let emit_h = handle.clone();
+                    if let Ok(status) = mgr
+                        .start(&cfg, move |entry| {
+                            let _ = emit_h.emit("agent://log", entry);
+                        })
+                        .await
+                    {
+                        let _ = handle.emit("agent://status", status);
+                    }
+                });
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Minimize to tray instead of terminating the GPU worker when closing the window.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let cfg = load_config_from(&config_file_path());
+                if cfg.minimize_to_tray {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_config,
+            save_config,
+            get_preflight,
+            get_gpus,
+            get_agent_status,
+            get_agent_logs,
+            clear_agent_logs,
+            start_agent,
+            stop_agent,
+            check_agent_release,
+            sync_agent_release,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running XGPU Desktop");
+}

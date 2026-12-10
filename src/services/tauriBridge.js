@@ -1,0 +1,98 @@
+/**
+ * Clean Tauri v2 IPC bridge with graceful browser-preview fallback so UI builds and previews
+ * cleanly both inside Tauri WebView2/WebKitGTK and in standard Vite dev server.
+ */
+
+const isTauri = () => typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__);
+
+async function callCommand(name, args = {}) {
+  if (isTauri()) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke(name, args);
+  }
+  return previewFallback(name, args);
+}
+
+export async function subscribeEvent(eventName, handler) {
+  if (!isTauri()) {
+    return () => {};
+  }
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen(eventName, (ev) => handler(ev.payload));
+}
+
+export const desktopApi = {
+  isNativeShell: isTauri,
+  getConfig: () => callCommand('get_config'),
+  saveConfig: (config) => callCommand('save_config', { config }),
+  getPreflight: () => callCommand('get_preflight'),
+  getGpus: () => callCommand('get_gpus'),
+  getAgentStatus: () => callCommand('get_agent_status'),
+  getAgentLogs: () => callCommand('get_agent_logs'),
+  clearAgentLogs: () => callCommand('clear_agent_logs'),
+  startAgent: () => callCommand('start_agent'),
+  stopAgent: () => callCommand('stop_agent'),
+  checkAgentRelease: () => callCommand('check_agent_release'),
+  syncAgentRelease: () => callCommand('sync_agent_release'),
+};
+
+// Lightweight browser preview fallback when running `npm run dev` outside Tauri shell.
+let previewConfig = {
+  backendUrl: 'http://localhost:8080/api',
+  serverToken: '',
+  runnerMode: 'native',
+  capabilities: ['blender-render', 'video-encode', 'ai-inference'],
+  site: 'local-desktop',
+  workDir: '~/xgpu-desktop/work',
+  gpus: 'auto',
+  releaseRepo: 'TBS093A/render-app-scripts',
+  includePrerelease: false,
+  minimizeToTray: true,
+  autoStartAgent: false,
+  nativeTools: {},
+};
+
+function previewFallback(name, args) {
+  switch (name) {
+    case 'get_config':
+      return Promise.resolve({ ...previewConfig });
+    case 'save_config':
+      previewConfig = { ...args.config };
+      return Promise.resolve({ ...previewConfig });
+    case 'get_preflight':
+      return Promise.resolve({
+        os: 'preview',
+        arch: 'x86_64',
+        gpus: [],
+        tools: [
+          { name: 'blender', found: true, path: 'blender', version: 'Blender 4.2 (preview)', optional: false },
+          { name: 'python', found: true, path: 'python', version: 'Python 3.12 (preview)', optional: false },
+          { name: 'ffmpeg', found: true, path: 'ffmpeg', version: 'ffmpeg 6.1 (preview)', optional: true },
+          { name: 'docker', found: false, path: null, version: null, optional: true },
+        ],
+        recommendedCapabilities: ['blender-render', 'video-encode', 'ai-inference', 'lora-finetune'],
+        backendReachable: false,
+        backendDetail: 'Browser preview mode (run inside Tauri desktop shell)',
+        agentBinaryInstalled: false,
+        agentBinaryPath: 'xgpu-agent',
+        agentVersion: null,
+      });
+    case 'get_gpus':
+      return Promise.resolve([]);
+    case 'get_agent_status':
+      return Promise.resolve({
+        state: 'STOPPED',
+        pid: null,
+        runnerMode: previewConfig.runnerMode,
+        startedAt: null,
+        lastError: null,
+        agentBinaryPath: 'xgpu-agent',
+      });
+    case 'get_agent_logs':
+      return Promise.resolve([]);
+    case 'clear_agent_logs':
+      return Promise.resolve();
+    default:
+      return Promise.reject(new Error('Uruchom w powłoce Tauri Desktop, aby wykonać operację systemową.'));
+  }
+}

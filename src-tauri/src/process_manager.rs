@@ -1,0 +1,232 @@
+//! Background `xgpu-agent` child process supervisor with bounded ring-buffer logging & clean shutdown.
+
+use crate::config_store::managed_agent_binary_path;
+use crate::domain::{AgentConfig, AgentLifecycleState, AgentStatusSnapshot, LogEntry, RunnerMode};
+use chrono::Utc;
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::{Child, Command};
+
+const MAX_LOG_LINES: usize = 2000;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+struct SupervisorInner {
+    state: AgentLifecycleState,
+    runner_mode: RunnerMode,
+    pid: Option<u32>,
+    started_at: Option<String>,
+    last_error: Option<String>,
+    binary_path: PathBuf,
+    logs: VecDeque<LogEntry>,
+    child: Option<Child>,
+}
+
+#[derive(Clone)]
+pub struct AgentProcessManager {
+    inner: Arc<Mutex<SupervisorInner>>,
+}
+
+impl Default for AgentProcessManager {
+    fn default() -> Self {
+        Self::new(managed_agent_binary_path())
+    }
+}
+
+impl AgentProcessManager {
+    pub fn new(binary_path: PathBuf) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(SupervisorInner {
+                state: AgentLifecycleState::Stopped,
+                runner_mode: RunnerMode::Native,
+                pid: None,
+                started_at: None,
+                last_error: None,
+                binary_path,
+                logs: VecDeque::with_capacity(MAX_LOG_LINES),
+                child: None,
+            })),
+        }
+    }
+
+    pub fn push_log(&self, stream: &str, line: String) {
+        if let Ok(mut guard) = self.inner.lock() {
+            if guard.logs.len() >= MAX_LOG_LINES {
+                guard.logs.pop_front();
+            }
+            guard.logs.push_back(LogEntry {
+                timestamp: Utc::now().to_rfc3339(),
+                stream: stream.to_string(),
+                line,
+            });
+        }
+    }
+
+    pub fn logs(&self) -> Vec<LogEntry> {
+        self.inner
+            .lock()
+            .map(|g| g.logs.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    pub fn clear_logs(&self) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.logs.clear();
+        }
+    }
+
+    pub fn status(&self) -> AgentStatusSnapshot {
+        let guard = self.inner.lock().unwrap();
+        AgentStatusSnapshot {
+            state: guard.state,
+            pid: guard.pid,
+            runner_mode: guard.runner_mode,
+            started_at: guard.started_at.clone(),
+            last_error: guard.last_error.clone(),
+            agent_binary_path: guard.binary_path.to_string_lossy().to_string(),
+        }
+    }
+
+    pub async fn start<F>(&self, cfg: &AgentConfig, on_log: F) -> Result<AgentStatusSnapshot, String>
+    where
+        F: Fn(LogEntry) + Send + Sync + 'static,
+    {
+        cfg.validate()?;
+        if cfg.server_token.trim().is_empty() {
+            return Err("XGPU Server Token is required before starting the agent".to_string());
+        }
+
+        let bin = {
+            let guard = self.inner.lock().unwrap();
+            if guard.state == AgentLifecycleState::Running
+                || guard.state == AgentLifecycleState::Starting
+            {
+                return Ok(self.status());
+            }
+            guard.binary_path.clone()
+        };
+
+        if !bin.is_file() {
+            return Err(format!(
+                "Agent binary not found at {}. Use Sync tab to download verified xgpu-agent.",
+                bin.display()
+            ));
+        }
+
+        let mut cmd = Command::new(&bin);
+        cmd.envs(cfg.to_agent_env())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+
+        #[cfg(target_os = "windows")]
+        {
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("Failed to spawn xgpu-agent: {e}"))?;
+        let pid = child.id();
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+
+        {
+            let mut guard = self.inner.lock().unwrap();
+            guard.state = AgentLifecycleState::Running;
+            guard.runner_mode = cfg.runner_mode;
+            guard.pid = pid;
+            guard.started_at = Some(Utc::now().to_rfc3339());
+            guard.last_error = None;
+            guard.child = Some(child);
+        }
+
+        let on_log = Arc::new(on_log);
+        self.push_log(
+            "system",
+            format!(
+                "Started xgpu-agent (pid={:?}, mode={})",
+                pid,
+                cfg.runner_mode.as_env_value()
+            ),
+        );
+
+        if let Some(out) = stdout {
+            let mgr = self.clone();
+            let cb = Arc::clone(&on_log);
+            tokio::spawn(async move {
+                let mut reader = BufReader::new(out).lines();
+                while let Ok(Some(line)) = reader.next_line().await {
+                    let entry = LogEntry {
+                        timestamp: Utc::now().to_rfc3339(),
+                        stream: "stdout".into(),
+                        line: line.clone(),
+                    };
+                    mgr.push_log("stdout", line);
+                    cb(entry);
+                }
+            });
+        }
+
+        if let Some(err) = stderr {
+            let mgr = self.clone();
+            let cb = Arc::clone(&on_log);
+            tokio::spawn(async move {
+                let mut reader = BufReader::new(err).lines();
+                while let Ok(Some(line)) = reader.next_line().await {
+                    let entry = LogEntry {
+                        timestamp: Utc::now().to_rfc3339(),
+                        stream: "stderr".into(),
+                        line: line.clone(),
+                    };
+                    mgr.push_log("stderr", line);
+                    cb(entry);
+                }
+            });
+        }
+
+        Ok(self.status())
+    }
+
+    pub async fn stop(&self) -> Result<AgentStatusSnapshot, String> {
+        let child_opt = {
+            let mut guard = self.inner.lock().unwrap();
+            guard.state = AgentLifecycleState::Draining;
+            guard.child.take()
+        };
+
+        if let Some(mut child) = child_opt {
+            self.push_log("system", "Stopping xgpu-agent process...".into());
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+        }
+
+        {
+            let mut guard = self.inner.lock().unwrap();
+            guard.state = AgentLifecycleState::Stopped;
+            guard.pid = None;
+        }
+        self.push_log("system", "xgpu-agent stopped".into());
+        Ok(self.status())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ring_buffer_bounds_log_entries() {
+        let mgr = AgentProcessManager::new(PathBuf::from("/nonexistent/xgpu-agent"));
+        for i in 0..(MAX_LOG_LINES + 50) {
+            mgr.push_log("stdout", format!("line-{i}"));
+        }
+        let logs = mgr.logs();
+        assert_eq!(logs.len(), MAX_LOG_LINES);
+        assert_eq!(logs.first().unwrap().line, "line-50");
+    }
+}
