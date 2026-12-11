@@ -40,7 +40,7 @@ function WorkloadRow({ workload }) {
   );
 }
 
-function GpuCard({ gpu, activeWorkloads }) {
+function GpuCard({ gpu, activeWorkloads, liveStatusAvailable }) {
   const vramPct = gpu.memoryTotalMb > 0 ? Math.round((gpu.memoryUsedMb / gpu.memoryTotalMb) * 100) : 0;
   const utilPct = Math.max(0, Math.min(100, Math.round(gpu.utilizationPct || 0)));
   const gpuWorkloads = (activeWorkloads || []).filter(
@@ -58,9 +58,13 @@ function GpuCard({ gpu, activeWorkloads }) {
       accent
       title={`GPU #${gpu.index}: ${gpu.name}`}
       actions={
-        <Badge tone={gpuWorkloads.length > 0 ? 'success' : 'muted'}>
-          {gpuWorkloads.length > 0 ? `Aktywne (${gpuWorkloads.length})` : 'Bezczynna'}
-        </Badge>
+        !liveStatusAvailable ? (
+          <Badge tone="warning">Brak danych</Badge>
+        ) : (
+          <Badge tone={gpuWorkloads.length > 0 ? 'success' : 'muted'}>
+            {gpuWorkloads.length > 0 ? `Aktywne (${gpuWorkloads.length})` : 'Bezczynna'}
+          </Badge>
+        )
       }
     >
       <div>
@@ -84,7 +88,9 @@ function GpuCard({ gpu, activeWorkloads }) {
 
       <div className="dt-gpu-workloads">
         <div className="dt-gpu-workloads__label">Aktualnie na tym GPU:</div>
-        {gpuWorkloads.length === 0 ? (
+        {!liveStatusAvailable ? (
+          <div className="dt-gpu-workloads__idle">Brak połączenia z backendem — status zadania nieznany</div>
+        ) : gpuWorkloads.length === 0 ? (
           <div className="dt-gpu-workloads__idle">Brak przypisanego zadania</div>
         ) : (
           gpuWorkloads.map((w) => (
@@ -220,7 +226,12 @@ export default function DashboardTab({ desktop }) {
         ) : (
           <div className="xg-grid">
             {gpus.map((gpu) => (
-              <GpuCard key={gpu.uuid || gpu.index} gpu={gpu} activeWorkloads={activeWorkloads} />
+              <GpuCard
+                key={gpu.uuid || gpu.index}
+                gpu={gpu}
+                activeWorkloads={activeWorkloads}
+                liveStatusAvailable={Boolean(nodeLiveStatus)}
+              />
             ))}
           </div>
         )}
