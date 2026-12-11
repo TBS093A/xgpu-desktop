@@ -85,6 +85,7 @@ function previewFallback(name, args) {
         agentBinaryInstalled: false,
         agentBinaryPath: 'xgpu-agent',
         agentVersion: null,
+        agentRelease: null,
       });
     case 'get_gpus':
       return Promise.resolve([]);

@@ -121,6 +121,10 @@ impl AgentProcessManager {
             ));
         }
 
+        // One agent per node: an agent left by an earlier desktop (one that was updated or
+        // crashed) would keep the old binary running and locked, heartbeating as this node.
+        stop_stray_agents(&bin);
+
         let mut cmd = Command::new(&bin);
         cmd.envs(cfg.to_agent_env())
             .stdout(Stdio::piped())
@@ -217,6 +221,32 @@ impl AgentProcessManager {
         self.push_log("system", "xgpu-agent stopped".into());
         Ok(self.status())
     }
+
+    pub fn is_running(&self) -> bool {
+        matches!(
+            self.inner.lock().unwrap().state,
+            AgentLifecycleState::Running | AgentLifecycleState::Starting
+        )
+    }
+}
+
+/// Ends every process of the managed agent binary that this desktop did not start (Windows:
+/// by image name; the managed child must be stopped first). Elsewhere a no-op: there the
+/// binary can be replaced while it runs and the desktop owns its child.
+pub fn stop_stray_agents(binary: &std::path::Path) {
+    #[cfg(target_os = "windows")]
+    if let Some(image) = binary.file_name() {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("taskkill")
+            .args(["/F", "/T", "/IM"])
+            .arg(image)
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = binary;
 }
 
 #[cfg(test)]

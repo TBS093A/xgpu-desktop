@@ -10,7 +10,7 @@ use crate::domain::{DesktopUpdateInfo, DesktopUpdateResult, ReleaseInfo, SyncRes
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const USER_AGENT: &str = concat!("xgpu-desktop/", env!("CARGO_PKG_VERSION"));
@@ -230,16 +230,70 @@ pub async fn check_latest_release(
     ))
 }
 
-/// Safely move `tmp` over `dest` across both Unix and Windows (where `fs::rename` fails if `dest` exists).
+/// Move `tmp` over `dest`. Windows can neither delete nor overwrite an executable that is
+/// still running, but it can rename one: so `dest` is first moved aside (`<name>.old-<n>`), the
+/// new file takes its place, and the old one is deleted now or, while it still runs, on a later
+/// install.
 fn replace_file_atomically(tmp: &Path, dest: &Path) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    if dest.exists() {
-        fs::remove_file(dest).map_err(|e| format!("Remove existing target failed: {e}"))?;
-    }
-    fs::rename(tmp, dest).map_err(|e| {
+    remove_set_aside(dest);
+    let aside = if dest.exists() {
+        let aside = aside_path(dest);
+        fs::rename(dest, &aside).map_err(|e| {
+            let _ = fs::remove_file(tmp);
+            format!("Move existing target aside failed: {e}")
+        })?;
+        Some(aside)
+    } else {
+        None
+    };
+    if let Err(e) = fs::rename(tmp, dest) {
+        if let Some(aside) = &aside {
+            let _ = fs::rename(aside, dest);
+        }
         let _ = fs::remove_file(tmp);
-        format!("Atomic install rename failed: {e}")
-    })
+        return Err(format!("Atomic install rename failed: {e}"));
+    }
+    remove_set_aside(dest);
+    Ok(())
+}
+
+fn aside_path(dest: &Path) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut name = dest.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".old-{nanos}"));
+    dest.with_file_name(name)
+}
+
+/// Best effort: deletes the copies of `dest` set aside by earlier installs (a still-running one stays).
+fn remove_set_aside(dest: &Path) {
+    let (Some(dir), Some(name)) = (dest.parent(), dest.file_name()) else {
+        return;
+    };
+    let prefix = format!("{}.old-", name.to_string_lossy());
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+/// The file beside the agent binary that records the release installed: the binary itself
+/// only knows the commit it was built from (`xgpu-agent --version`).
+pub fn release_marker_path(binary: &Path) -> PathBuf {
+    binary.with_extension("release")
+}
+
+/// The release tag the desktop installed at `binary`, if it did.
+pub fn installed_release(binary: &Path) -> Option<String> {
+    fs::read_to_string(release_marker_path(binary))
+        .ok()
+        .map(|tag| tag.trim().to_string())
+        .filter(|tag| !tag.is_empty())
 }
 
 /// Resolve a collision-free per-tag path under `updates_root/<safe_tag>/<safe_asset_name>`.
@@ -297,6 +351,8 @@ pub async fn download_and_install_release(
     }
 
     replace_file_atomically(&tmp_path, &dest)?;
+    fs::write(release_marker_path(&dest), &release.tag)
+        .map_err(|e| format!("Record installed release failed: {e}"))?;
 
     Ok(SyncResult {
         tag: release.tag.clone(),
@@ -519,5 +575,42 @@ mod tests {
         replace_file_atomically(&tmp, &dest).unwrap();
         assert_eq!(fs::read(&dest).unwrap(), b"new-bytes");
         assert!(!tmp.exists());
+    }
+
+    #[test]
+    fn a_replaced_file_leaves_no_copy_aside_and_old_copies_are_swept() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("xgpu-agent.exe");
+        let tmp = dir.path().join("xgpu-agent.download.tmp");
+        fs::write(&dest, b"old").unwrap();
+        fs::write(dir.path().join("xgpu-agent.exe.old-1"), b"older").unwrap();
+        fs::write(&tmp, b"new").unwrap();
+        replace_file_atomically(&tmp, &dest).unwrap();
+        let mut names: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        names.sort();
+        assert_eq!(names, vec!["xgpu-agent.exe"]);
+    }
+
+    #[test]
+    fn a_failed_install_puts_the_old_binary_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("xgpu-agent");
+        fs::write(&dest, b"old").unwrap();
+        let missing = dir.path().join("never-written.tmp");
+        assert!(replace_file_atomically(&missing, &dest).is_err());
+        assert_eq!(fs::read(&dest).unwrap(), b"old");
+    }
+
+    #[test]
+    fn the_installed_release_is_read_from_the_marker_beside_the_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let binary = dir.path().join("xgpu-agent.exe");
+        assert_eq!(installed_release(&binary), None);
+        fs::write(release_marker_path(&binary), "v0.6.0\n").unwrap();
+        assert_eq!(installed_release(&binary).as_deref(), Some("v0.6.0"));
+        assert_eq!(release_marker_path(&binary), dir.path().join("xgpu-agent.release"));
     }
 }

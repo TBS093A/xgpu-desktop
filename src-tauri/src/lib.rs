@@ -60,6 +60,10 @@ async fn start_agent(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<AgentStatusSnapshot, String> {
+    start_managed_agent(&app, &state).await
+}
+
+async fn start_managed_agent(app: &AppHandle, state: &AppState) -> Result<AgentStatusSnapshot, String> {
     let cfg = load_config_from(&config_file_path());
     let log_app = app.clone();
     let status = state
@@ -96,9 +100,15 @@ async fn sync_agent_release(
     let cfg = load_config_from(&config_file_path());
     let release =
         release_sync::check_latest_release(&cfg.release_repo, cfg.include_prerelease).await?;
-    // Stop running agent before swapping binary on Windows (avoids file lock errors).
+    // Stop the agent (and any left by an earlier desktop) before swapping the binary, then
+    // start the new one if an agent was running: a synced but not restarted node keeps the old build.
+    let was_running = state.manager.is_running();
     let _ = state.manager.stop().await;
+    process_manager::stop_stray_agents(&config_store::managed_agent_binary_path());
     let res = release_sync::download_and_install_release(&release, None).await?;
+    if was_running {
+        start_managed_agent(&app, &state).await?;
+    }
     let _ = app.emit("agent://status", state.manager.status());
     Ok(res)
 }

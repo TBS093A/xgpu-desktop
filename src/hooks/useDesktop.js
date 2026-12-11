@@ -112,7 +112,10 @@ export function useDesktop() {
   const agentUpdateAvailable = useMemo(() => {
     if (!release) return false;
     if (!preflight?.agentBinaryInstalled) return true;
-    return isNewerSemver(preflight?.agentVersion, release.tag);
+    // The binary reports a commit, not a release: compare the tag Sync recorded beside it. A
+    // binary without one was not installed by Sync, so its version is unknown: offer the update.
+    if (!preflight.agentRelease) return true;
+    return isNewerSemver(preflight.agentRelease, release.tag);
   }, [preflight, release]);
   const desktopUpdateAvailable = Boolean(desktopUpdate?.updateAvailable);
 
