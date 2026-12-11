@@ -56,7 +56,7 @@ p {
 }
 
 a {
-    color: $xg-green-bright;
+    color: $xg-accent-bright;
     text-decoration: none;
     border-radius: $xg-radius-sm;
     @include focus-ring;
@@ -83,13 +83,13 @@ samp {
 }
 
 ::selection {
-    background: rgba($xg-green-bright, 0.4);
+    background: rgba($xg-accent-rgb,0.4);
     color: #fff;
 }
 
 // Keyboard users always see where they are; mouse users do not get outlines on click.
 :focus-visible {
-    outline: 2px solid $xg-green-bright;
+    outline: 2px solid $xg-accent-bright;
     outline-offset: 2px;
 }
 
@@ -114,7 +114,7 @@ svg {
 // Scrollbars in the brand colours (WebKit + Firefox).
 * {
     scrollbar-width: thin;
-    scrollbar-color: rgba($xg-green-bright, 0.55) transparent;
+    scrollbar-color: rgba($xg-accent-rgb,0.55) transparent;
 }
 
 ::-webkit-scrollbar {
@@ -127,13 +127,13 @@ svg {
 }
 
 ::-webkit-scrollbar-thumb {
-    background: rgba($xg-green-bright, 0.45);
+    background: rgba($xg-accent-rgb,0.45);
     border: 2px solid transparent;
     border-radius: $xg-radius-pill;
     background-clip: padding-box;
 
     &:hover {
-        background-color: rgba($xg-green-bright, 0.7);
+        background-color: rgba($xg-accent-rgb,0.7);
     }
 }
 

@@ -18,6 +18,16 @@ $xg-green-soft: #7ee39b; // readable green text on dark (badges)
 $xg-green-hover: color.adjust($xg-green, $lightness: 6%);
 $xg-green-active: color.adjust($xg-green, $lightness: -4%);
 
+// Accent: the colour of navigation, primary buttons, links, focus and selection. XGPU green by
+// default; a scope (a plugin's own dashboard section) re-colours itself by setting the
+// --xg-accent-* custom properties (see the frontend's plugins/accent.js), the brand (cube, logo)
+// stays green.
+$xg-accent: var(--xg-accent, #{$xg-green}); // fills behind white text
+$xg-accent-hover: var(--xg-accent-hover, #{$xg-green-hover});
+$xg-accent-bright: var(--xg-accent-bright, #{$xg-green-bright}); // lines, icons, links on dark
+$xg-accent-soft: var(--xg-accent-soft, #{$xg-green-soft}); // readable text on dark
+$xg-accent-rgb: var(--xg-accent-rgb, 0, 164, 50); // $xg-accent-bright as r, g, b: rgba($xg-accent-rgb, .1)
+
 $xg-bg: $xg-graphite;
 $xg-bg-deep: #1b2124; // sidebar, terminals, below the page
 $xg-surface: #2b3337; // cards, tables
@@ -80,7 +90,7 @@ $xg-radius-pill: 999px;
 $xg-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
 $xg-shadow-md: 0 6px 18px rgba(0, 0, 0, 0.35);
 $xg-shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.5);
-$xg-focus-ring: 0 0 0 2px $xg-bg, 0 0 0 4px $xg-green-bright;
+$xg-focus-ring: 0 0 0 2px $xg-bg, 0 0 0 4px $xg-accent-bright;
 
 $xg-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 $xg-duration-fast: 120ms;
