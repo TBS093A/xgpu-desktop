@@ -41,11 +41,9 @@ pub fn parse_semver(raw: &str) -> Option<(u64, u64, u64)> {
         let core = stripped.split('-').next().unwrap_or("");
         let mut parts = core.split('.');
         if let (Some(maj), Some(min), Some(pat)) = (parts.next(), parts.next(), parts.next()) {
-            if let (Ok(ma), Ok(mi), Ok(pa)) = (
-                maj.parse::<u64>(),
-                min.parse::<u64>(),
-                pat.parse::<u64>(),
-            ) {
+            if let (Ok(ma), Ok(mi), Ok(pa)) =
+                (maj.parse::<u64>(), min.parse::<u64>(), pat.parse::<u64>())
+            {
                 return Some((ma, mi, pa));
             }
         }
@@ -232,13 +230,55 @@ pub async fn check_latest_release(
     ))
 }
 
+/// Safely move `tmp` over `dest` across both Unix and Windows (where `fs::rename` fails if `dest` exists).
+fn replace_file_atomically(tmp: &Path, dest: &Path) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    if dest.exists() {
+        fs::remove_file(dest).map_err(|e| format!("Remove existing target failed: {e}"))?;
+    }
+    fs::rename(tmp, dest).map_err(|e| {
+        let _ = fs::remove_file(tmp);
+        format!("Atomic install rename failed: {e}")
+    })
+}
+
+/// Resolve a collision-free per-tag path under `updates_root/<safe_tag>/<safe_asset_name>`.
+pub fn resolve_desktop_installer_path(
+    updates_root: &Path,
+    tag: &str,
+    asset_name: &str,
+) -> Result<std::path::PathBuf, String> {
+    let safe_name = Path::new(asset_name)
+        .file_name()
+        .ok_or_else(|| "Invalid desktop installer filename".to_string())?;
+    let safe_tag: String = tag
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let tag_dir = if safe_tag.trim_matches('_').is_empty() {
+        "latest".to_string()
+    } else {
+        safe_tag
+    };
+    Ok(updates_root.join(tag_dir).join(safe_name))
+}
+
 pub async fn download_and_install_release(
     release: &ReleaseInfo,
     target_path: Option<&Path>,
 ) -> Result<SyncResult, String> {
-    let (bytes, verified_hex) =
-        download_verified_bytes(&release.download_url, release.sha256_url.as_deref(), "agent")
-            .await?;
+    let (bytes, verified_hex) = download_verified_bytes(
+        &release.download_url,
+        release.sha256_url.as_deref(),
+        "agent",
+    )
+    .await?;
 
     let dest = target_path
         .map(Path::to_path_buf)
@@ -256,10 +296,7 @@ pub async fn download_and_install_release(
             .map_err(|e| format!("chmod +x failed: {e}"))?;
     }
 
-    fs::rename(&tmp_path, &dest).map_err(|e| {
-        let _ = fs::remove_file(&tmp_path);
-        format!("Atomic install rename failed: {e}")
-    })?;
+    replace_file_atomically(&tmp_path, &dest)?;
 
     Ok(SyncResult {
         tag: release.tag.clone(),
@@ -317,19 +354,15 @@ pub async fn download_and_launch_desktop_update(
     )
     .await?;
 
-    let dir = desktop_updates_dir();
-    fs::create_dir_all(&dir).map_err(|e| format!("Create updates dir failed: {e}"))?;
-    let safe_name = Path::new(&info.asset_name)
-        .file_name()
-        .ok_or_else(|| "Invalid desktop installer filename".to_string())?;
-    let dest = dir.join(safe_name);
-    let tmp = dir.join(format!("{}.download.tmp", safe_name.to_string_lossy()));
+    let dest =
+        resolve_desktop_installer_path(&desktop_updates_dir(), &info.latest_tag, &info.asset_name)?;
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Create updates dir failed: {e}"))?;
+    }
+    let tmp = dest.with_extension("download.tmp");
 
     fs::write(&tmp, &bytes).map_err(|e| format!("Write desktop installer failed: {e}"))?;
-    fs::rename(&tmp, &dest).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        format!("Move desktop installer failed: {e}")
-    })?;
+    replace_file_atomically(&tmp, &dest)?;
 
     let dest_str = dest.to_string_lossy().to_string();
 
@@ -367,7 +400,10 @@ pub async fn download_and_launch_desktop_update(
     #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     let (launched, message) = (
         false,
-        format!("Pobrano i zweryfikowano {} w: {}", info.latest_tag, dest_str),
+        format!(
+            "Pobrano i zweryfikowano {} w: {}",
+            info.latest_tag, dest_str
+        ),
     );
 
     Ok(DesktopUpdateResult {
@@ -450,9 +486,38 @@ mod tests {
         let mut h = Sha256::new();
         h.update(payload);
         let good_hex = hex::encode(h.finalize());
-        let parsed = parse_sha256_file(&format!("{good_hex}  xgpu-agent-windows-amd64.exe\n"))
-            .unwrap();
+        let parsed =
+            parse_sha256_file(&format!("{good_hex}  xgpu-agent-windows-amd64.exe\n")).unwrap();
         assert_eq!(verify_sha256(payload, &parsed).unwrap(), good_hex);
         assert!(verify_sha256(b"tampered", &parsed).is_err());
+    }
+
+    #[test]
+    fn resolves_per_tag_installer_path_and_sanitizes_traversal() {
+        let root = Path::new("/tmp/xgpu-updates");
+        let path = resolve_desktop_installer_path(
+            root,
+            "v0.3.2",
+            "../evil/XGPU.Desktop_0.3.2_x64-setup.exe",
+        )
+        .unwrap();
+        assert_eq!(
+            path,
+            root.join("v0.3.2").join("XGPU.Desktop_0.3.2_x64-setup.exe")
+        );
+        let sanitized = resolve_desktop_installer_path(root, "../bad/tag", "setup.exe").unwrap();
+        assert_eq!(sanitized, root.join(".._bad_tag").join("setup.exe"));
+    }
+
+    #[test]
+    fn replaces_existing_file_atomically() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("XGPU.Desktop_0.3.2_x64-setup.exe");
+        let tmp = dir.path().join("XGPU.Desktop_0.3.2_x64-setup.download.tmp");
+        fs::write(&dest, b"old-bytes").unwrap();
+        fs::write(&tmp, b"new-bytes").unwrap();
+        replace_file_atomically(&tmp, &dest).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"new-bytes");
+        assert!(!tmp.exists());
     }
 }
