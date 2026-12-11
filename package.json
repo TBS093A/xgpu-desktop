@@ -1,6 +1,6 @@
 {
   "name": "xgpu-desktop",
-  "version": "0.2.1",
+  "version": "0.3.2",
   "private": true,
   "type": "module",
   "description": "Cross-platform Tauri v2 desktop tray app for XGPU native & container GPU agents",
