@@ -85,7 +85,12 @@ async fn stop_agent(
 #[tauri::command]
 async fn check_agent_release() -> Result<ReleaseInfo, String> {
     let cfg = load_config_from(&config_file_path());
-    release_sync::check_latest_release(&cfg.release_repo, cfg.include_prerelease).await
+    release_sync::check_latest_release(
+        &cfg.release_repo,
+        cfg.include_prerelease,
+        Some(cfg.github_token.as_str()),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -94,11 +99,20 @@ async fn sync_agent_release(
     state: State<'_, AppState>,
 ) -> Result<SyncResult, String> {
     let cfg = load_config_from(&config_file_path());
-    let release =
-        release_sync::check_latest_release(&cfg.release_repo, cfg.include_prerelease).await?;
+    let release = release_sync::check_latest_release(
+        &cfg.release_repo,
+        cfg.include_prerelease,
+        Some(cfg.github_token.as_str()),
+    )
+    .await?;
     // Stop running agent before swapping binary on Windows (avoids file lock errors).
     let _ = state.manager.stop().await;
-    let res = release_sync::download_and_install_release(&release, None).await?;
+    let res = release_sync::download_and_install_release(
+        &release,
+        None,
+        Some(cfg.github_token.as_str()),
+    )
+    .await?;
     let _ = app.emit("agent://status", state.manager.status());
     Ok(res)
 }

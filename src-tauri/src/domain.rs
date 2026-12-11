@@ -51,6 +51,8 @@ pub struct AgentConfig {
     pub work_dir: String,
     pub gpus: String,
     pub release_repo: String,
+    #[serde(default)]
+    pub github_token: String,
     pub include_prerelease: bool,
     pub minimize_to_tray: bool,
     pub auto_start_agent: bool,
@@ -79,6 +81,7 @@ impl Default for AgentConfig {
             work_dir: default_work,
             gpus: "auto".to_string(),
             release_repo: "TBS093A/render-app-scripts".to_string(),
+            github_token: String::new(),
             include_prerelease: false,
             minimize_to_tray: true,
             auto_start_agent: false,
