@@ -8,7 +8,9 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "sync:design": "node scripts/sync-design.mjs",
+    "check:design": "node scripts/sync-design.mjs --check"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.2.0",

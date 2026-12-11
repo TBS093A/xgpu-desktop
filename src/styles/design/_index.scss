@@ -1,0 +1,5 @@
+// `@use '…/design' as *` gives the tokens and mixins (no CSS besides the :root custom properties).
+// The CSS of the design system itself comes from design/base and design/primitives, loaded once
+// by the app's entry stylesheet.
+@forward 'tokens';
+@forward 'mixins';

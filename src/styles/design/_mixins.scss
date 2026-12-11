@@ -1,0 +1,316 @@
+// XGPU design mixins: the recipes behind every primitive (shared with xgpu-desktop, see _tokens.scss).
+@use 'sass:color';
+@use 'tokens' as *;
+
+@mixin focus-ring {
+    &:focus-visible {
+        outline: none;
+        box-shadow: $xg-focus-ring;
+    }
+}
+
+@mixin caps-label {
+    font-size: $xg-text-xs;
+    font-weight: $xg-weight-semibold;
+    letter-spacing: $xg-tracking-caps;
+    text-transform: uppercase;
+    color: $xg-text-muted;
+}
+
+@mixin truncate {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+@mixin visually-hidden {
+    position: absolute !important;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+@mixin up($breakpoint) {
+    @media (min-width: $breakpoint) {
+        @content;
+    }
+}
+
+@mixin down($breakpoint) {
+    @media (max-width: ($breakpoint - 1px)) {
+        @content;
+    }
+}
+
+@mixin reduced-motion {
+    @media (prefers-reduced-motion: reduce) {
+        @content;
+    }
+}
+
+// --- buttons --------------------------------------------------------------------------------------
+
+@mixin button-base {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: $xg-space-2;
+    min-height: $xg-control-height;
+    padding: 0 $xg-space-4;
+    border: 1px solid transparent;
+    border-radius: $xg-radius-md;
+    font-family: inherit;
+    font-size: $xg-text-sm;
+    font-weight: $xg-weight-semibold;
+    line-height: 1;
+    white-space: nowrap;
+    text-decoration: none;
+    cursor: pointer;
+    user-select: none;
+    transition:
+        background-color $xg-duration-fast $xg-ease,
+        border-color $xg-duration-fast $xg-ease,
+        color $xg-duration-fast $xg-ease,
+        transform $xg-duration-fast $xg-ease;
+    @include focus-ring;
+
+    &:active:not(:disabled) {
+        transform: translateY(1px);
+    }
+
+    &:disabled,
+    &.button-disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+    }
+
+    i {
+        font-size: 0.95em;
+    }
+}
+
+/// $kind: primary | secondary | ghost | danger | danger-ghost
+@mixin button($kind: primary) {
+    @include button-base;
+
+    @if $kind == primary {
+        background: $xg-green;
+        border-color: color.adjust($xg-green, $lightness: 8%);
+        color: #fff;
+        &:hover:not(:disabled) {
+            background: $xg-green-hover;
+        }
+    } @else if $kind == secondary {
+        background: rgba(255, 255, 255, 0.06);
+        border-color: $xg-border-strong;
+        color: $xg-text;
+        &:hover:not(:disabled) {
+            background: rgba(255, 255, 255, 0.11);
+            border-color: $xg-border-brand;
+        }
+    } @else if $kind == ghost {
+        background: transparent;
+        color: $xg-text-muted;
+        &:hover:not(:disabled) {
+            background: rgba(255, 255, 255, 0.06);
+            color: $xg-text;
+        }
+    } @else if $kind == danger {
+        background: $xg-danger;
+        border-color: color.adjust($xg-danger, $lightness: 6%);
+        color: #fff;
+        &:hover:not(:disabled) {
+            background: color.adjust($xg-danger, $lightness: -6%);
+        }
+    } @else if $kind == danger-ghost {
+        background: rgba($xg-danger, 0.08);
+        border-color: rgba($xg-danger, 0.45);
+        color: $xg-danger-soft;
+        &:hover:not(:disabled) {
+            background: rgba($xg-danger, 0.18);
+        }
+    }
+}
+
+@mixin button-size-sm {
+    min-height: 28px;
+    padding: 0 $xg-space-3;
+    font-size: $xg-text-xs;
+}
+
+// --- form controls --------------------------------------------------------------------------------
+
+@mixin control {
+    width: 100%;
+    min-height: $xg-control-height;
+    padding: $xg-space-2 $xg-space-3;
+    background: $xg-surface-sunken;
+    border: 1px solid $xg-border-strong;
+    border-radius: $xg-radius-md;
+    color: $xg-text;
+    font-family: inherit;
+    font-size: $xg-text-md;
+    line-height: 1.4;
+    box-sizing: border-box;
+    transition:
+        border-color $xg-duration-fast $xg-ease,
+        box-shadow $xg-duration-fast $xg-ease;
+
+    &::placeholder {
+        color: $xg-text-subtle;
+    }
+
+    &:hover:not(:disabled) {
+        border-color: rgba(255, 255, 255, 0.28);
+    }
+
+    &:focus,
+    &:focus-visible {
+        outline: none;
+        border-color: $xg-green-bright;
+        box-shadow: 0 0 0 3px rgba($xg-green-bright, 0.25);
+    }
+
+    &:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+    }
+}
+
+@mixin control-invalid {
+    border-color: $xg-danger;
+    background: rgba($xg-danger, 0.07);
+
+    &:focus {
+        box-shadow: 0 0 0 3px rgba($xg-danger, 0.25);
+    }
+}
+
+@mixin select-control {
+    @include control;
+    appearance: none;
+    padding-right: $xg-space-8;
+    background-image:
+        linear-gradient(45deg, transparent 50%, $xg-text-muted 50%),
+        linear-gradient(135deg, $xg-text-muted 50%, transparent 50%);
+    background-position:
+        calc(100% - 17px) 50%,
+        calc(100% - 12px) 50%;
+    background-size: 5px 5px;
+    background-repeat: no-repeat;
+    cursor: pointer;
+
+    option {
+        background: $xg-surface-sunken;
+        color: $xg-text;
+    }
+}
+
+// --- surfaces ---------------------------------------------------------------------------------------
+
+@mixin card($accent: false) {
+    background: $xg-surface;
+    border: 1px solid $xg-border;
+    border-radius: $xg-radius-lg;
+    box-shadow: $xg-shadow-sm;
+
+    @if $accent {
+        border-top: 2px solid $xg-green;
+    }
+}
+
+@mixin badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px $xg-space-2;
+    border: 1px solid;
+    border-radius: $xg-radius-pill;
+    font-size: $xg-text-xs;
+    font-weight: $xg-weight-semibold;
+    letter-spacing: 0.03em;
+    line-height: 1.5;
+    white-space: nowrap;
+    @include tone(neutral);
+
+    &::before {
+        content: '';
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: currentColor;
+        flex-shrink: 0;
+    }
+}
+
+@mixin code-block {
+    margin: 0;
+    padding: $xg-space-3;
+    background: $xg-surface-sunken;
+    border: 1px solid $xg-border;
+    border-radius: $xg-radius-md;
+    color: $xg-text;
+    font-family: $xg-font-mono;
+    font-size: $xg-text-sm;
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+
+@mixin data-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: $xg-text-sm;
+    color: $xg-text;
+    font-variant-numeric: tabular-nums;
+
+    th,
+    td {
+        padding: $xg-space-2 $xg-space-3;
+        text-align: left;
+        vertical-align: middle;
+        border-bottom: 1px solid $xg-border;
+    }
+
+    th {
+        @include caps-label;
+        white-space: nowrap;
+    }
+
+    tbody tr:last-child td {
+        border-bottom: none;
+    }
+}
+
+/// Status colours: $tone in success | warning | danger | info | queued | neutral
+@mixin tone($tone) {
+    @if $tone == success {
+        background: rgba($xg-green-bright, 0.14);
+        border-color: rgba($xg-green-bright, 0.45);
+        color: $xg-green-soft;
+    } @else if $tone == warning {
+        background: rgba($xg-warning, 0.14);
+        border-color: rgba($xg-warning, 0.45);
+        color: $xg-warning-soft;
+    } @else if $tone == danger {
+        background: rgba($xg-danger, 0.14);
+        border-color: rgba($xg-danger, 0.5);
+        color: $xg-danger-soft;
+    } @else if $tone == info {
+        background: rgba($xg-info, 0.14);
+        border-color: rgba($xg-info, 0.45);
+        color: $xg-info-soft;
+    } @else if $tone == queued {
+        background: rgba($xg-queued, 0.12);
+        border-color: rgba($xg-queued, 0.4);
+        color: $xg-queued;
+    } @else {
+        background: rgba(255, 255, 255, 0.06);
+        border-color: $xg-border-strong;
+        color: $xg-text-muted;
+    }
+}

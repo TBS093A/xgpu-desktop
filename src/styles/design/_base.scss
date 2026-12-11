@@ -1,0 +1,149 @@
+// XGPU base: reset, typography, focus and scrollbars (shared with xgpu-desktop, see _tokens.scss).
+@use 'tokens' as *;
+@use 'mixins' as *;
+
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+
+html {
+    -webkit-text-size-adjust: 100%;
+    tab-size: 4;
+}
+
+html,
+body {
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    background: $xg-bg;
+    color: $xg-text;
+    font-family: $xg-font-sans;
+    font-size: $xg-text-md;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+h1,
+h2,
+h3,
+h4 {
+    margin: 0;
+    color: $xg-text;
+    line-height: 1.25;
+    font-weight: $xg-weight-semibold;
+}
+
+h1 {
+    font-size: $xg-text-2xl;
+    letter-spacing: -0.01em;
+}
+h2 {
+    font-size: $xg-text-xl;
+}
+h3 {
+    font-size: $xg-text-lg;
+}
+h4 {
+    font-size: $xg-text-md;
+}
+
+p {
+    margin: 0 0 $xg-space-3;
+}
+
+a {
+    color: $xg-green-bright;
+    text-decoration: none;
+    border-radius: $xg-radius-sm;
+    @include focus-ring;
+
+    &:hover {
+        text-decoration: underline;
+    }
+}
+
+code,
+kbd,
+pre,
+samp {
+    font-family: $xg-font-mono;
+    font-size: 0.92em;
+}
+
+:not(pre) > code {
+    padding: 1px 5px;
+    background: rgba(255, 255, 255, 0.06);
+    border-radius: $xg-radius-sm;
+    color: #d6f5de;
+    word-break: break-all;
+}
+
+::selection {
+    background: rgba($xg-green-bright, 0.4);
+    color: #fff;
+}
+
+// Keyboard users always see where they are; mouse users do not get outlines on click.
+:focus-visible {
+    outline: 2px solid $xg-green-bright;
+    outline-offset: 2px;
+}
+
+button,
+input,
+select,
+textarea {
+    font: inherit;
+    color: inherit;
+}
+
+img,
+video,
+svg {
+    max-width: 100%;
+}
+
+.visually-hidden {
+    @include visually-hidden;
+}
+
+// Scrollbars in the brand colours (WebKit + Firefox).
+* {
+    scrollbar-width: thin;
+    scrollbar-color: rgba($xg-green-bright, 0.55) transparent;
+}
+
+::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+}
+
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+    background: rgba($xg-green-bright, 0.45);
+    border: 2px solid transparent;
+    border-radius: $xg-radius-pill;
+    background-clip: padding-box;
+
+    &:hover {
+        background-color: rgba($xg-green-bright, 0.7);
+    }
+}
+
+@include reduced-motion {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+}

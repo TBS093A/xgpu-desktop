@@ -1,0 +1,600 @@
+// XGPU primitives: framework-free building blocks with an `xg-` prefix, the same markup in the web
+// dashboard and the desktop tray app (shared with xgpu-desktop, see _tokens.scss).
+@use 'tokens' as *;
+@use 'mixins' as *;
+
+// --- the XGPU cube: the signature, any size via --xg-cube-size ------------------------------------
+// <div class="xg-cube" style="--xg-cube-size: 30px"><div class="xg-cube__face xg-cube__face--front"/>…</div>
+
+@keyframes xg-cube-spin {
+    from {
+        transform: rotateX(0) rotateY(0) rotateZ(0);
+    }
+    to {
+        transform: rotateX(360deg) rotateY(360deg) rotateZ(360deg);
+    }
+}
+
+// The size is set on the scene (or the cube) and inherited by the faces.
+.xg-cube-scene {
+    --xg-cube-size: 30px;
+    display: inline-flex;
+    flex-shrink: 0;
+    perspective: 10000px;
+
+    // a rotating cube sweeps a sphere of radius size·√3/2: keep text out of it
+    &--padded {
+        padding: calc(var(--xg-cube-size) * 0.45);
+    }
+}
+
+.xg-cube {
+    --xg-cube-gap: calc(var(--xg-cube-size) * 0.13);
+    position: relative;
+    width: var(--xg-cube-size);
+    height: var(--xg-cube-size);
+    margin: auto;
+    transform-style: preserve-3d;
+    transform-origin: center center;
+    animation: xg-cube-spin $xg-cube-spin linear infinite;
+    will-change: transform;
+
+    &__face {
+        position: absolute;
+        width: calc(var(--xg-cube-size) - var(--xg-cube-gap));
+        height: calc(var(--xg-cube-size) - var(--xg-cube-gap));
+        background: $xg-cube-face;
+    }
+
+    &__face--front {
+        transform: translateZ(calc(var(--xg-cube-size) / 2));
+    }
+    &__face--back {
+        transform: translateZ(calc(var(--xg-cube-size) / -2)) rotateY(180deg);
+    }
+    &__face--right {
+        transform: rotateY(90deg) translateZ(calc(var(--xg-cube-size) / 2));
+    }
+    &__face--left {
+        transform: rotateY(-90deg) translateZ(calc(var(--xg-cube-size) / 2));
+    }
+    &__face--top {
+        transform: rotateX(90deg) translateZ(calc(var(--xg-cube-size) / 2));
+    }
+    &__face--bottom {
+        transform: rotateX(-90deg) translateZ(calc(var(--xg-cube-size) / 2));
+    }
+}
+
+// Cube + wordmark.
+.xg-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: $xg-space-3;
+    color: $xg-text;
+    text-decoration: none;
+
+    &:hover {
+        text-decoration: none;
+    }
+
+    &__name {
+        font-size: $xg-text-xl;
+        font-weight: $xg-weight-bold;
+        letter-spacing: 0.06em;
+        line-height: 1;
+    }
+
+    &__sub {
+        display: block;
+        margin-top: 3px;
+        font-size: $xg-text-xs;
+        font-weight: $xg-weight-regular;
+        letter-spacing: 0.02em;
+        color: $xg-text-muted;
+    }
+}
+
+// --- buttons ----------------------------------------------------------------------------------------
+
+.xg-btn {
+    @include button(primary);
+
+    &--secondary {
+        @include button(secondary);
+    }
+    &--ghost {
+        @include button(ghost);
+    }
+    &--danger {
+        @include button(danger);
+    }
+    &--danger-ghost {
+        @include button(danger-ghost);
+    }
+    &--sm {
+        @include button-size-sm;
+    }
+    &--icon {
+        width: $xg-control-height;
+        padding: 0;
+    }
+}
+
+.xg-btn-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: $xg-space-2;
+}
+
+// --- cards ----------------------------------------------------------------------------------------------
+
+.xg-card {
+    @include card;
+    display: flex;
+    flex-direction: column;
+    gap: $xg-space-3;
+    padding: $xg-space-5;
+    min-width: 0;
+
+    &--accent {
+        border-top: 2px solid $xg-green;
+    }
+
+    &__header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: $xg-space-3;
+    }
+
+    &__title {
+        @include caps-label;
+        color: $xg-text;
+        margin: 0;
+    }
+}
+
+.xg-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: $xg-space-4;
+}
+
+// --- stat tiles (KPI) -----------------------------------------------------------------------------------
+
+.xg-stat {
+    @include card;
+    padding: $xg-space-4 $xg-space-5;
+
+    &__label {
+        @include caps-label;
+    }
+
+    &__value {
+        margin-top: $xg-space-1;
+        font-size: $xg-text-2xl;
+        font-weight: $xg-weight-semibold;
+        font-variant-numeric: tabular-nums;
+        color: $xg-text;
+    }
+
+    &__hint {
+        margin-top: $xg-space-1;
+        font-size: $xg-text-xs;
+        color: $xg-text-muted;
+    }
+}
+
+// --- page header ------------------------------------------------------------------------------------------
+
+.xg-page-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: $xg-space-4;
+
+    &__eyebrow {
+        @include caps-label;
+        color: $xg-green-bright;
+        margin-bottom: $xg-space-1;
+    }
+
+    &__title {
+        font-size: $xg-text-2xl;
+        font-weight: $xg-weight-semibold;
+    }
+
+    &__lead {
+        margin: $xg-space-1 0 0;
+        max-width: 70ch;
+        color: $xg-text-muted;
+    }
+}
+
+// --- badges / status pills ----------------------------------------------------------------------------------
+
+.xg-badge {
+    @include badge;
+
+    &--plain::before {
+        display: none;
+    }
+
+    @each $tone in (success, warning, danger, info, queued, neutral) {
+        &--#{$tone} {
+            @include tone($tone);
+        }
+    }
+
+    &--pulse::before {
+        animation: xg-pulse 1.6s ease-in-out infinite;
+    }
+}
+
+@keyframes xg-pulse {
+    0%,
+    100% {
+        opacity: 1;
+    }
+    50% {
+        opacity: 0.3;
+    }
+}
+
+// --- alerts -------------------------------------------------------------------------------------------------
+
+.xg-alert {
+    display: flex;
+    align-items: flex-start;
+    gap: $xg-space-3;
+    padding: $xg-space-3 $xg-space-4;
+    border: 1px solid;
+    border-left-width: 3px;
+    border-radius: $xg-radius-md;
+    font-size: $xg-text-sm;
+    line-height: 1.5;
+    white-space: pre-line;
+    @include tone(info);
+
+    @each $tone in (success, warning, danger, info) {
+        &--#{$tone} {
+            @include tone($tone);
+        }
+    }
+
+    &__body {
+        flex: 1;
+        min-width: 0;
+        color: $xg-text;
+    }
+}
+
+// --- form fields ----------------------------------------------------------------------------------------------
+
+.xg-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.xg-label {
+    @include caps-label;
+}
+
+.xg-input,
+.xg-textarea {
+    @include control;
+}
+
+.xg-textarea {
+    min-height: 90px;
+    resize: vertical;
+}
+
+.xg-select {
+    @include select-control;
+}
+
+.xg-help {
+    font-size: $xg-text-xs;
+    color: $xg-text-muted;
+}
+
+.xg-check {
+    display: inline-flex;
+    align-items: center;
+    gap: $xg-space-2;
+    font-size: $xg-text-md;
+    color: $xg-text;
+    cursor: pointer;
+
+    input {
+        width: 16px;
+        height: 16px;
+        margin: 0;
+        accent-color: $xg-green-bright;
+        cursor: pointer;
+    }
+}
+
+.xg-form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: $xg-space-4;
+}
+
+// --- key / value rows -----------------------------------------------------------------------------------------
+
+.xg-kv {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: $xg-space-4;
+    padding: $xg-space-2 0;
+    border-bottom: 1px solid $xg-border;
+    font-size: $xg-text-sm;
+
+    &:last-child {
+        border-bottom: none;
+    }
+
+    > :first-child {
+        color: $xg-text-muted;
+        flex-shrink: 0;
+    }
+
+    > :last-child {
+        text-align: right;
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+}
+
+// --- meters ---------------------------------------------------------------------------------------------------
+
+.xg-meter {
+    position: relative;
+    height: 8px;
+    overflow: hidden;
+    background: rgba(255, 255, 255, 0.08);
+    border-radius: $xg-radius-pill;
+
+    &__fill {
+        height: 100%;
+        background: linear-gradient(90deg, $xg-green, $xg-green-bright);
+        border-radius: inherit;
+        transition: width $xg-duration $xg-ease;
+    }
+
+    &--warning &__fill {
+        background: $xg-warning;
+    }
+    &--danger &__fill {
+        background: $xg-danger;
+    }
+}
+
+// --- loading / empty -----------------------------------------------------------------------------------------
+
+@keyframes xg-shimmer {
+    from {
+        background-position: -200px 0;
+    }
+    to {
+        background-position: calc(200px + 100%) 0;
+    }
+}
+
+.xg-skeleton {
+    display: block;
+    height: 12px;
+    border-radius: $xg-radius-sm;
+    background: rgba(255, 255, 255, 0.06)
+        linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.08), transparent) no-repeat;
+    background-size: 200px 100%;
+    animation: xg-shimmer 1.3s ease-in-out infinite;
+}
+
+@keyframes xg-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.xg-spinner {
+    display: inline-block;
+    width: 16px;
+    height: 16px;
+    border: 2px solid rgba(255, 255, 255, 0.15);
+    border-top-color: $xg-green-bright;
+    border-radius: 50%;
+    animation: xg-spin 0.8s linear infinite;
+    vertical-align: middle;
+}
+
+.xg-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: $xg-space-2;
+    padding: $xg-space-10 $xg-space-6;
+    text-align: center;
+    color: $xg-text-muted;
+
+    &__icon {
+        display: grid;
+        place-items: center;
+        width: 48px;
+        height: 48px;
+        margin-bottom: $xg-space-1;
+        border-radius: 50%;
+        background: rgba($xg-green-bright, 0.1);
+        color: $xg-green-bright;
+        font-size: 20px;
+    }
+
+    &__title {
+        margin: 0;
+        color: $xg-text;
+        font-weight: $xg-weight-semibold;
+    }
+
+    &__text {
+        margin: 0;
+        max-width: 48ch;
+        font-size: $xg-text-sm;
+    }
+}
+
+// --- tabs ------------------------------------------------------------------------------------------------------
+
+.xg-tabs {
+    display: flex;
+    gap: $xg-space-1;
+    overflow-x: auto;
+    border-bottom: 1px solid $xg-border;
+
+    &__tab {
+        @include button-base;
+        min-height: 38px;
+        margin-bottom: -1px;
+        background: none;
+        border: none;
+        border-bottom: 2px solid transparent;
+        border-radius: 0;
+        color: $xg-text-muted;
+
+        &:hover {
+            color: $xg-text;
+        }
+
+        &[aria-selected='true'] {
+            border-bottom-color: $xg-green-bright;
+            color: $xg-text;
+        }
+    }
+}
+
+// --- terminal / code -------------------------------------------------------------------------------------------
+
+.xg-code {
+    @include code-block;
+}
+
+.xg-table {
+    @include data-table;
+}
+
+.xg-terminal {
+    padding: $xg-space-3;
+    overflow-y: auto;
+    background: $xg-bg-deep;
+    border: 1px solid $xg-border;
+    border-radius: $xg-radius-md;
+    font-family: $xg-font-mono;
+    font-size: $xg-text-xs;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-break: break-word;
+
+    &__line {
+        display: flex;
+        gap: $xg-space-2;
+    }
+
+    &__ts {
+        flex-shrink: 0;
+        color: $xg-text-subtle;
+    }
+
+    &__stderr {
+        color: $xg-danger-soft;
+    }
+
+    &__system {
+        color: $xg-green-soft;
+    }
+}
+
+// --- side navigation (dashboard sidebar, desktop tray app) ------------------------------------------------------
+
+.xg-nav {
+    display: flex;
+    flex-direction: column;
+    gap: $xg-space-1;
+
+    &__section {
+        @include caps-label;
+        margin: $xg-space-4 $xg-space-3 $xg-space-1;
+        color: $xg-text-subtle;
+
+        &:first-child {
+            margin-top: 0;
+        }
+    }
+
+    &__item {
+        @include button-base;
+        justify-content: flex-start;
+        gap: $xg-space-3;
+        width: 100%;
+        min-height: 38px;
+        padding: 0 $xg-space-3;
+        background: transparent;
+        border: none;
+        border-left: 3px solid transparent;
+        border-radius: $xg-radius-md;
+        color: $xg-text-muted;
+        font-weight: $xg-weight-medium;
+        text-align: left;
+
+        i {
+            width: 18px;
+            text-align: center;
+            color: $xg-green-bright;
+            font-size: 15px;
+            transition: color $xg-duration-fast $xg-ease;
+        }
+
+        &:hover {
+            background: rgba(255, 255, 255, 0.05);
+            color: $xg-text;
+        }
+
+        &[aria-current='page'],
+        &.active {
+            background: $xg-green;
+            color: #fff;
+            border-left-color: $xg-green-bright;
+
+            i {
+                color: #fff;
+            }
+        }
+    }
+
+    &__label {
+        flex: 1;
+        @include truncate;
+        // overflow: hidden would clip diacritics above the line box (Ś, Ż).
+        padding-block: 2px;
+    }
+
+    &__count {
+        padding: 0 7px;
+        border-radius: $xg-radius-pill;
+        background: rgba(255, 255, 255, 0.1);
+        font-size: $xg-text-xs;
+        font-weight: $xg-weight-semibold;
+        color: $xg-text;
+
+        &--alert {
+            background: $xg-green-bright;
+            color: #fff;
+        }
+    }
+}
