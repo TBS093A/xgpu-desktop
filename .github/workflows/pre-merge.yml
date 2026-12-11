@@ -37,7 +37,7 @@ jobs:
         with: { persist-credentials: false }
       - name: audit workflow trust boundaries & SHA pinning
         run: python3 ci-gate.py ci-policy .github/workflows
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
           name: gate-ci-policy
@@ -63,7 +63,7 @@ jobs:
           rm -rf .gitleaks-src
           leaks=$(python3 -c "import json; print(len(json.load(open('gitleaks-report.json'))))" 2>/dev/null || echo "?")
           python3 ci-gate.py result secrets "$rc" "$leaks leaks in tracked files"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
           name: gate-secrets
@@ -87,7 +87,7 @@ jobs:
             --severity HIGH,CRITICAL /src
           python3 ci-gate.py trivy trivy-fs-report.json --name sca-fs \
             --fail-on "$FAIL_SEVERITIES" --ignore-unfixed
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
           name: gate-sca-fs
@@ -116,7 +116,7 @@ jobs:
       - name: design system drift vs xgpu-frontend@develop (advisory)
         continue-on-error: true
         run: npm run check:design -- --github
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
           name: gate-frontend
@@ -158,13 +158,13 @@ jobs:
       - name: Record gate result (linux)
         if: matrix.platform == 'linux'
         run: python3 ci-gate.py result tests 0 "Rust unit tests + Tauri v2 Windows/Linux bundles"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always() && matrix.platform == 'linux'
         with:
           name: gate-bundle
           path: gate-results.json
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: xgpu-desktop-${{ matrix.platform }}
           path: |
@@ -185,7 +185,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { persist-credentials: false, sparse-checkout: build-pr-comment.py, sparse-checkout-cone-mode: false }
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with: { pattern: gate-*, path: gates }
       - name: Merge verdicts and render the table
         env:
@@ -200,7 +200,7 @@ jobs:
           if [ "${#files[@]}" -gt 0 ]; then jq -s 'add' "${files[@]}" > gate-results.json; else echo '{}' > gate-results.json; fi
           python3 build-pr-comment.py > comment.json
           jq -r .body comment.json | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: ${{ always() }}
         with:
           name: pre-merge-gate-results
