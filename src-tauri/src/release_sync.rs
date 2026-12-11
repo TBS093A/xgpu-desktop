@@ -1,21 +1,23 @@
-//! Verified GitHub Releases downloader for `xgpu-agent` binaries from `TBS093A/render-app-scripts`.
+//! Verified GitHub Releases downloader for both `xgpu-agent` (from `TBS093A/xgpu-agent`)
+//! and `XGPU Desktop` self-updates (from `TBS093A/xgpu-desktop`).
 //!
-//! Security invariant (SEC05/SEC08): Every downloaded binary is verified against its published
-//! `.sha256` digest before being atomically moved into place; mismatched digests are rejected and
-//! never executed. Supports both public repositories and private repositories via GitHub PAT
-//! (`Authorization: Bearer <token>` + `Accept: application/octet-stream` on API asset URLs).
+//! Security invariant (SEC05/SEC08): Every downloaded binary or installer is verified against its
+//! published `.sha256` digest before being atomically moved into place or executed; mismatched
+//! digests are rejected immediately.
 
-use crate::config_store::managed_agent_binary_path;
-use crate::domain::{ReleaseInfo, SyncResult};
+use crate::config_store::{desktop_updates_dir, managed_agent_binary_path};
+use crate::domain::{DesktopUpdateInfo, DesktopUpdateResult, ReleaseInfo, SyncResult};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;
+use std::process::Command;
+
+const USER_AGENT: &str = concat!("xgpu-desktop/", env!("CARGO_PKG_VERSION"));
 
 #[derive(Debug, Deserialize)]
 struct GhAsset {
     name: String,
-    url: String,
     browser_download_url: String,
 }
 
@@ -28,41 +30,38 @@ struct GhRelease {
     assets: Vec<GhAsset>,
 }
 
-/// Resolve an optional GitHub token from explicit config first, then `GITHUB_TOKEN` / `GH_TOKEN`.
-pub fn resolve_github_token(explicit: Option<&str>) -> Option<String> {
-    if let Some(tok) = explicit {
-        let trimmed = tok.trim();
-        if !trimmed.is_empty() {
-            return Some(trimmed.to_string());
-        }
-    }
-    for env_key in ["GITHUB_TOKEN", "GH_TOKEN"] {
-        if let Ok(val) = std::env::var(env_key) {
-            let trimmed = val.trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed.to_string());
+/// Extract a `(major, minor, patch)` tuple from tags or version strings such as
+/// `"0.1.0"`, `"v0.2.0"`, `"agent-v0.1.0"`, or `"xgpu-agent v0.2.1"`.
+pub fn parse_semver(raw: &str) -> Option<(u64, u64, u64)> {
+    for token in raw.split(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '-')) {
+        let stripped = token
+            .trim_start_matches("agent-")
+            .trim_start_matches('v')
+            .trim_start_matches('V');
+        let core = stripped.split('-').next().unwrap_or("");
+        let mut parts = core.split('.');
+        if let (Some(maj), Some(min), Some(pat)) = (parts.next(), parts.next(), parts.next()) {
+            if let (Ok(ma), Ok(mi), Ok(pa)) = (
+                maj.parse::<u64>(),
+                min.parse::<u64>(),
+                pat.parse::<u64>(),
+            ) {
+                return Some((ma, mi, pa));
             }
         }
     }
     None
 }
 
-/// Choose the proper asset download URL: private repos MUST use the GitHub API asset endpoint
-/// (`asset.url` with `Accept: application/octet-stream` + Bearer token), while public repos can
-/// use `browser_download_url` directly.
-pub fn select_asset_download_url(
-    api_url: &str,
-    browser_url: &str,
-    has_token: bool,
-) -> String {
-    if has_token && !api_url.trim().is_empty() {
-        api_url.to_string()
-    } else {
-        browser_url.to_string()
+/// Return true iff `latest` is strictly newer than `current` according to semver.
+pub fn is_newer_version(current: &str, latest: &str) -> bool {
+    match (parse_semver(current), parse_semver(latest)) {
+        (Some(cur), Some(lat)) => lat > cur,
+        _ => current.trim() != latest.trim(),
     }
 }
 
-/// Canonical release asset filename for a target `(os, arch)` pair.
+/// Canonical `xgpu-agent` release asset filename for a target `(os, arch)` pair.
 pub fn expected_asset_name(os: &str, arch: &str) -> Result<String, String> {
     let go_os = match os {
         "windows" => "windows",
@@ -76,6 +75,37 @@ pub fn expected_asset_name(os: &str, arch: &str) -> Result<String, String> {
     };
     let ext = if go_os == "windows" { ".exe" } else { "" };
     Ok(format!("xgpu-agent-{go_os}-{go_arch}{ext}"))
+}
+
+/// Match the desktop installer asset for a target `(os, arch)` pair.
+fn select_desktop_asset<'a>(assets: &'a [GhAsset], os: &str, arch: &str) -> Option<&'a GhAsset> {
+    let is_arm = matches!(arch, "aarch64" | "arm64");
+    match os {
+        "windows" => assets
+            .iter()
+            .find(|a| a.name.ends_with("-setup.exe") && !a.name.ends_with(".sha256"))
+            .or_else(|| {
+                assets
+                    .iter()
+                    .find(|a| a.name.ends_with(".exe") && !a.name.ends_with(".sha256"))
+            }),
+        "linux" => {
+            let arch_hint = if is_arm { "arm64" } else { "amd64" };
+            assets
+                .iter()
+                .find(|a| {
+                    a.name.ends_with(".deb")
+                        && a.name.contains(arch_hint)
+                        && !a.name.ends_with(".sha256")
+                })
+                .or_else(|| {
+                    assets
+                        .iter()
+                        .find(|a| a.name.ends_with(".deb") && !a.name.ends_with(".sha256"))
+                })
+        }
+        _ => None,
+    }
 }
 
 /// Extract the 64-character hex SHA-256 hash from a standard `sha256sum` file.
@@ -105,113 +135,46 @@ pub fn verify_sha256(bytes: &[u8], expected_hex: &str) -> Result<String, String>
     Ok(actual)
 }
 
-pub async fn check_latest_release(
-    repo: &str,
-    include_prerelease: bool,
-    github_token: Option<&str>,
-) -> Result<ReleaseInfo, String> {
-    let asset_name = expected_asset_name(std::env::consts::OS, std::env::consts::ARCH)?;
-    let sha_name = format!("{asset_name}.sha256");
-    let token = resolve_github_token(github_token);
-
+async fn fetch_public_releases(repo: &str) -> Result<Vec<GhRelease>, String> {
     let url = format!("https://api.github.com/repos/{repo}/releases");
     let client = reqwest::Client::builder()
-        .user_agent("xgpu-desktop/0.1.0")
+        .user_agent(USER_AGENT)
         .timeout(std::time::Duration::from_secs(15))
         .build()
         .map_err(|e| format!("HTTP client init failed: {e}"))?;
 
-    let mut req = client
+    let resp = client
         .get(&url)
         .header("Accept", "application/vnd.github+json")
-        .header("X-GitHub-Api-Version", "2022-11-28");
-    if let Some(ref tok) = token {
-        req = req.bearer_auth(tok);
-    }
-
-    let resp = req
+        .header("X-GitHub-Api-Version", "2022-11-28")
         .send()
         .await
-        .map_err(|e| format!("Failed to query GitHub releases: {e}"))?;
+        .map_err(|e| format!("Failed to query GitHub releases ({repo}): {e}"))?;
 
-    if resp.status() == reqwest::StatusCode::NOT_FOUND && token.is_none() {
-        return Err(format!(
-            "GitHub API 404 dla {repo}: repozytorium jest prywatne lub nie ma wydań. \
-             Podaj GitHub Token (PAT z uprawnieniem Contents: Read) w zakładce Konfiguracja \
-             albo zmień widoczność repozytorium na Public."
-        ));
-    }
-
-    let releases: Vec<GhRelease> = resp
-        .error_for_status()
-        .map_err(|e| format!("GitHub API error: {e}"))?
+    resp.error_for_status()
+        .map_err(|e| format!("GitHub API error ({repo}): {e}"))?
         .json()
         .await
-        .map_err(|e| format!("Invalid GitHub releases JSON: {e}"))?;
-
-    let has_token = token.is_some();
-    for rel in releases {
-        if rel.draft || (!include_prerelease && rel.prerelease) {
-            continue;
-        }
-        if let Some(asset) = rel.assets.iter().find(|a| a.name == asset_name) {
-            let sha_url = rel
-                .assets
-                .iter()
-                .find(|a| a.name == sha_name)
-                .map(|a| select_asset_download_url(&a.url, &a.browser_download_url, has_token));
-            let download_url =
-                select_asset_download_url(&asset.url, &asset.browser_download_url, has_token);
-            return Ok(ReleaseInfo {
-                tag: rel.tag_name,
-                asset_name: asset.name.clone(),
-                download_url,
-                sha256_url: sha_url,
-                published_at: rel.published_at,
-            });
-        }
-    }
-    Err(format!(
-        "No published release in {repo} contains asset {asset_name}"
-    ))
+        .map_err(|e| format!("Invalid GitHub releases JSON ({repo}): {e}"))
 }
 
-fn attach_asset_headers(
-    mut req: reqwest::RequestBuilder,
-    url: &str,
-    token: Option<&str>,
-) -> reqwest::RequestBuilder {
-    if let Some(tok) = token {
-        req = req.bearer_auth(tok);
-        if url.contains("api.github.com") {
-            req = req
-                .header("Accept", "application/octet-stream")
-                .header("X-GitHub-Api-Version", "2022-11-28");
-        }
-    }
-    req
-}
-
-pub async fn download_and_install_release(
-    release: &ReleaseInfo,
-    target_path: Option<&Path>,
-    github_token: Option<&str>,
-) -> Result<SyncResult, String> {
-    let sha_url = release
-        .sha256_url
-        .as_deref()
-        .ok_or_else(|| {
-            "Refusing to install agent release without published .sha256 checksum".to_string()
-        })?;
-    let token = resolve_github_token(github_token);
+async fn download_verified_bytes(
+    download_url: &str,
+    sha256_url: Option<&str>,
+    label: &str,
+) -> Result<(Vec<u8>, String), String> {
+    let sha_url = sha256_url.ok_or_else(|| {
+        format!("Refusing to install {label} release without published .sha256 checksum")
+    })?;
 
     let client = reqwest::Client::builder()
-        .user_agent("xgpu-desktop/0.1.0")
-        .timeout(std::time::Duration::from_secs(120))
+        .user_agent(USER_AGENT)
+        .timeout(std::time::Duration::from_secs(180))
         .build()
         .map_err(|e| format!("HTTP client init failed: {e}"))?;
 
-    let sha_text = attach_asset_headers(client.get(sha_url), sha_url, token.as_deref())
+    let sha_text = client
+        .get(sha_url)
         .send()
         .await
         .map_err(|e| format!("Download .sha256 failed: {e}"))?
@@ -222,21 +185,60 @@ pub async fn download_and_install_release(
         .map_err(|e| format!("Read .sha256 failed: {e}"))?;
     let expected = parse_sha256_file(&sha_text)?;
 
-    let bytes = attach_asset_headers(
-        client.get(&release.download_url),
-        &release.download_url,
-        token.as_deref(),
-    )
-    .send()
-    .await
-    .map_err(|e| format!("Download binary failed: {e}"))?
-    .error_for_status()
-    .map_err(|e| format!("Binary HTTP error: {e}"))?
-    .bytes()
-    .await
-    .map_err(|e| format!("Read binary failed: {e}"))?;
+    let bytes = client
+        .get(download_url)
+        .send()
+        .await
+        .map_err(|e| format!("Download {label} failed: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("{label} HTTP error: {e}"))?
+        .bytes()
+        .await
+        .map_err(|e| format!("Read {label} failed: {e}"))?;
 
     let verified_hex = verify_sha256(&bytes, &expected)?;
+    Ok((bytes.to_vec(), verified_hex))
+}
+
+pub async fn check_latest_release(
+    repo: &str,
+    include_prerelease: bool,
+) -> Result<ReleaseInfo, String> {
+    let asset_name = expected_asset_name(std::env::consts::OS, std::env::consts::ARCH)?;
+    let sha_name = format!("{asset_name}.sha256");
+    let releases = fetch_public_releases(repo).await?;
+
+    for rel in releases {
+        if rel.draft || (!include_prerelease && rel.prerelease) {
+            continue;
+        }
+        if let Some(asset) = rel.assets.iter().find(|a| a.name == asset_name) {
+            let sha_url = rel
+                .assets
+                .iter()
+                .find(|a| a.name == sha_name)
+                .map(|a| a.browser_download_url.clone());
+            return Ok(ReleaseInfo {
+                tag: rel.tag_name,
+                asset_name: asset.name.clone(),
+                download_url: asset.browser_download_url.clone(),
+                sha256_url: sha_url,
+                published_at: rel.published_at,
+            });
+        }
+    }
+    Err(format!(
+        "No published release in {repo} contains asset {asset_name}"
+    ))
+}
+
+pub async fn download_and_install_release(
+    release: &ReleaseInfo,
+    target_path: Option<&Path>,
+) -> Result<SyncResult, String> {
+    let (bytes, verified_hex) =
+        download_verified_bytes(&release.download_url, release.sha256_url.as_deref(), "agent")
+            .await?;
 
     let dest = target_path
         .map(Path::to_path_buf)
@@ -267,6 +269,117 @@ pub async fn download_and_install_release(
     })
 }
 
+pub async fn check_desktop_update(
+    repo: &str,
+    current_version: &str,
+    include_prerelease: bool,
+) -> Result<DesktopUpdateInfo, String> {
+    let releases = fetch_public_releases(repo).await?;
+    for rel in releases {
+        if rel.draft || (!include_prerelease && rel.prerelease) {
+            continue;
+        }
+        if let Some(asset) =
+            select_desktop_asset(&rel.assets, std::env::consts::OS, std::env::consts::ARCH)
+        {
+            let sha_name = format!("{}.sha256", asset.name);
+            let sha_url = rel
+                .assets
+                .iter()
+                .find(|a| a.name == sha_name)
+                .map(|a| a.browser_download_url.clone());
+            let update_available = is_newer_version(current_version, &rel.tag_name);
+            return Ok(DesktopUpdateInfo {
+                current_version: current_version.to_string(),
+                latest_tag: rel.tag_name,
+                update_available,
+                asset_name: asset.name.clone(),
+                download_url: asset.browser_download_url.clone(),
+                sha256_url: sha_url,
+                published_at: rel.published_at,
+            });
+        }
+    }
+    Err(format!(
+        "No published desktop installer in {repo} for {}/{}",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    ))
+}
+
+pub async fn download_and_launch_desktop_update(
+    info: &DesktopUpdateInfo,
+) -> Result<DesktopUpdateResult, String> {
+    let (bytes, verified_hex) = download_verified_bytes(
+        &info.download_url,
+        info.sha256_url.as_deref(),
+        "XGPU Desktop",
+    )
+    .await?;
+
+    let dir = desktop_updates_dir();
+    fs::create_dir_all(&dir).map_err(|e| format!("Create updates dir failed: {e}"))?;
+    let safe_name = Path::new(&info.asset_name)
+        .file_name()
+        .ok_or_else(|| "Invalid desktop installer filename".to_string())?;
+    let dest = dir.join(safe_name);
+    let tmp = dir.join(format!("{}.download.tmp", safe_name.to_string_lossy()));
+
+    fs::write(&tmp, &bytes).map_err(|e| format!("Write desktop installer failed: {e}"))?;
+    fs::rename(&tmp, &dest).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("Move desktop installer failed: {e}")
+    })?;
+
+    let dest_str = dest.to_string_lossy().to_string();
+
+    #[cfg(target_os = "windows")]
+    let (launched, message) = match Command::new(&dest).spawn() {
+        Ok(_) => (
+            true,
+            format!(
+                "Uruchomiono instalator XGPU Desktop {} (SHA-256 zweryfikowany). Aplikacja zamknie się, aby dokończyć aktualizację.",
+                info.latest_tag
+            ),
+        ),
+        Err(e) => {
+            return Err(format!("Nie udało się uruchomić instalatora {dest_str}: {e}"));
+        }
+    };
+
+    #[cfg(target_os = "linux")]
+    let (launched, message) = {
+        let opened = Command::new("xdg-open").arg(&dest).spawn().is_ok();
+        let msg = if opened {
+            format!(
+                "Pobrano i zweryfikowano {} (SHA-256 OK). Otwarto pakiet — lub zainstaluj w terminalu: sudo apt install -y \"{}\"",
+                info.latest_tag, dest_str
+            )
+        } else {
+            format!(
+                "Pobrano i zweryfikowano {} (SHA-256 OK). Zainstaluj pakiet poleceniem: sudo apt install -y \"{}\"",
+                info.latest_tag, dest_str
+            )
+        };
+        (opened, msg)
+    };
+
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    let (launched, message) = (
+        false,
+        format!("Pobrano i zweryfikowano {} w: {}", info.latest_tag, dest_str),
+    );
+
+    Ok(DesktopUpdateResult {
+        tag: info.latest_tag.clone(),
+        installer_path: dest_str,
+        sha256: verified_hex,
+        verified: true,
+        launched,
+        message,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,11 +401,47 @@ mod tests {
     }
 
     #[test]
-    fn prefers_api_asset_url_when_authenticated_for_private_repos() {
-        let api = "https://api.github.com/repos/TBS093A/render-app-scripts/releases/assets/123";
-        let browser = "https://github.com/TBS093A/render-app-scripts/releases/download/agent-v0.1.0/xgpu-agent-windows-amd64.exe";
-        assert_eq!(select_asset_download_url(api, browser, true), api);
-        assert_eq!(select_asset_download_url(api, browser, false), browser);
+    fn compares_semver_versions_accurately() {
+        assert_eq!(parse_semver("v0.2.0"), Some((0, 2, 0)));
+        assert_eq!(parse_semver("agent-v0.1.3"), Some((0, 1, 3)));
+        assert_eq!(parse_semver("xgpu-agent 0.1.0"), Some((0, 1, 0)));
+        assert!(is_newer_version("0.1.0", "v0.2.0"));
+        assert!(!is_newer_version("0.2.0", "v0.2.0"));
+        assert!(!is_newer_version("0.2.1", "v0.2.0"));
+    }
+
+    #[test]
+    fn selects_desktop_installer_by_platform() {
+        let assets = vec![
+            GhAsset {
+                name: "XGPU.Desktop_0.2.0_amd64.deb".into(),
+                browser_download_url: "https://example.invalid/desktop.deb".into(),
+            },
+            GhAsset {
+                name: "XGPU.Desktop_0.2.0_amd64.deb.sha256".into(),
+                browser_download_url: "https://example.invalid/desktop.deb.sha256".into(),
+            },
+            GhAsset {
+                name: "XGPU.Desktop_0.2.0_x64-setup.exe".into(),
+                browser_download_url: "https://example.invalid/desktop.exe".into(),
+            },
+            GhAsset {
+                name: "XGPU.Desktop_0.2.0_x64-setup.exe.sha256".into(),
+                browser_download_url: "https://example.invalid/desktop.exe.sha256".into(),
+            },
+        ];
+        assert_eq!(
+            select_desktop_asset(&assets, "windows", "x86_64")
+                .unwrap()
+                .name,
+            "XGPU.Desktop_0.2.0_x64-setup.exe"
+        );
+        assert_eq!(
+            select_desktop_asset(&assets, "linux", "x86_64")
+                .unwrap()
+                .name,
+            "XGPU.Desktop_0.2.0_amd64.deb"
+        );
     }
 
     #[test]

@@ -85,12 +85,7 @@ async fn stop_agent(
 #[tauri::command]
 async fn check_agent_release() -> Result<ReleaseInfo, String> {
     let cfg = load_config_from(&config_file_path());
-    release_sync::check_latest_release(
-        &cfg.release_repo,
-        cfg.include_prerelease,
-        Some(cfg.github_token.as_str()),
-    )
-    .await
+    release_sync::check_latest_release(&cfg.release_repo, cfg.include_prerelease).await
 }
 
 #[tauri::command]
@@ -99,21 +94,53 @@ async fn sync_agent_release(
     state: State<'_, AppState>,
 ) -> Result<SyncResult, String> {
     let cfg = load_config_from(&config_file_path());
-    let release = release_sync::check_latest_release(
-        &cfg.release_repo,
-        cfg.include_prerelease,
-        Some(cfg.github_token.as_str()),
-    )
-    .await?;
+    let release =
+        release_sync::check_latest_release(&cfg.release_repo, cfg.include_prerelease).await?;
     // Stop running agent before swapping binary on Windows (avoids file lock errors).
     let _ = state.manager.stop().await;
-    let res = release_sync::download_and_install_release(
-        &release,
-        None,
-        Some(cfg.github_token.as_str()),
+    let res = release_sync::download_and_install_release(&release, None).await?;
+    let _ = app.emit("agent://status", state.manager.status());
+    Ok(res)
+}
+
+#[tauri::command]
+async fn check_desktop_update() -> Result<domain::DesktopUpdateInfo, String> {
+    let cfg = load_config_from(&config_file_path());
+    release_sync::check_desktop_update(
+        domain::DESKTOP_RELEASE_REPO,
+        env!("CARGO_PKG_VERSION"),
+        cfg.include_prerelease,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn install_desktop_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<domain::DesktopUpdateResult, String> {
+    let cfg = load_config_from(&config_file_path());
+    let info = release_sync::check_desktop_update(
+        domain::DESKTOP_RELEASE_REPO,
+        env!("CARGO_PKG_VERSION"),
+        cfg.include_prerelease,
     )
     .await?;
+    // Stop the managed agent cleanly before launching the desktop installer.
+    let _ = state.manager.stop().await;
     let _ = app.emit("agent://status", state.manager.status());
+
+    let res = release_sync::download_and_launch_desktop_update(&info).await?;
+
+    #[cfg(target_os = "windows")]
+    if res.launched {
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+            handle.exit(0);
+        });
+    }
+
     Ok(res)
 }
 
@@ -170,6 +197,8 @@ pub fn run() {
             stop_agent,
             check_agent_release,
             sync_agent_release,
+            check_desktop_update,
+            install_desktop_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running XGPU Desktop");

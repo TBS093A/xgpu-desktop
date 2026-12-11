@@ -5,10 +5,27 @@ import { desktopApi, subscribeEvent } from './services/tauriBridge';
 const TABS = [
   { id: 'dashboard', label: 'Dashboard & GPU' },
   { id: 'preflight', label: 'Środowisko natywne' },
-  { id: 'sync', label: 'Sync z repozytorium' },
+  { id: 'sync', label: 'Aktualizacje & Sync' },
   { id: 'config', label: 'Konfiguracja' },
   { id: 'logs', label: 'Logi na żywo' },
 ];
+
+function parseSemver(raw) {
+  if (!raw) return null;
+  const m = String(raw).match(/(\d+)\.(\d+)\.(\d+)/);
+  if (!m) return null;
+  return [Number(m[1]), Number(m[2]), Number(m[3])];
+}
+
+function isNewerSemver(current, latest) {
+  const cur = parseSemver(current);
+  const lat = parseSemver(latest);
+  if (!cur || !lat) return false;
+  for (let i = 0; i < 3; i += 1) {
+    if (lat[i] !== cur[i]) return lat[i] > cur[i];
+  }
+  return false;
+}
 
 export default function App() {
   const [tab, setTab] = useState('dashboard');
@@ -19,9 +36,37 @@ export default function App() {
   const [logs, setLogs] = useState([]);
   const [logFilter, setLogFilter] = useState('');
   const [release, setRelease] = useState(null);
+  const [desktopUpdate, setDesktopUpdate] = useState(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState(null);
   const [error, setError] = useState(null);
+
+  const checkAllUpdates = async ({ silent = false } = {}) => {
+    setCheckingUpdates(true);
+    if (!silent) {
+      setError(null);
+      setNotice(null);
+    }
+    try {
+      const [agentRes, desktopRes] = await Promise.allSettled([
+        desktopApi.checkAgentRelease(),
+        desktopApi.checkDesktopUpdate(),
+      ]);
+      if (agentRes.status === 'fulfilled') {
+        setRelease(agentRes.value);
+      } else if (!silent) {
+        setError(String(agentRes.reason));
+      }
+      if (desktopRes.status === 'fulfilled') {
+        setDesktopUpdate(desktopRes.value);
+      } else if (!silent && agentRes.status === 'fulfilled') {
+        setError(String(desktopRes.reason));
+      }
+    } finally {
+      setCheckingUpdates(false);
+    }
+  };
 
   const refreshAll = async () => {
     try {
@@ -43,6 +88,10 @@ export default function App() {
 
   useEffect(() => {
     refreshAll();
+    // Automatically check for both xgpu-agent and XGPU Desktop updates on every GUI launch.
+    if (desktopApi.isNativeShell()) {
+      checkAllUpdates({ silent: true });
+    }
     let unsubLog = () => {};
     let unsubStatus = () => {};
 
@@ -79,6 +128,15 @@ export default function App() {
     if (!q) return logs;
     return logs.filter((l) => l.line.toLowerCase().includes(q));
   }, [logs, logFilter]);
+
+  const agentUpdateAvailable = useMemo(() => {
+    if (!release) return false;
+    if (!preflight?.agentBinaryInstalled) return true;
+    return isNewerSemver(preflight?.agentVersion, release.tag);
+  }, [preflight, release]);
+
+  const desktopUpdateAvailable = Boolean(desktopUpdate?.updateAvailable);
+  const pendingUpdatesCount = (desktopUpdateAvailable ? 1 : 0) + (agentUpdateAvailable ? 1 : 0);
 
   const handleStart = async () => {
     setBusy(true);
@@ -135,7 +193,7 @@ export default function App() {
     try {
       const rel = await desktopApi.checkAgentRelease();
       setRelease(rel);
-      setNotice(`Znaleziono wydanie ${rel.tag} (${rel.assetName}).`);
+      setNotice(`Znaleziono wydanie agenta ${rel.tag} (${rel.assetName}).`);
     } catch (err) {
       setError(String(err));
     } finally {
@@ -149,9 +207,42 @@ export default function App() {
     setNotice(null);
     try {
       const res = await desktopApi.syncAgentRelease();
-      setNotice(`Zainstalowano ${res.tag} (SHA-256 zweryfikowany: ${res.sha256.slice(0, 16)}…).`);
+      setNotice(`Zainstalowano xgpu-agent ${res.tag} (SHA-256 zweryfikowany: ${res.sha256.slice(0, 16)}…).`);
       const pf = await desktopApi.getPreflight();
       setPreflight(pf);
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCheckDesktopUpdate = async () => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const info = await desktopApi.checkDesktopUpdate();
+      setDesktopUpdate(info);
+      setNotice(
+        info.updateAvailable
+          ? `Dostępna nowa wersja XGPU Desktop: ${info.latestTag} (obecna: v${info.currentVersion}).`
+          : `XGPU Desktop v${info.currentVersion} jest aktualny (najnowsza: ${info.latestTag}).`
+      );
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleInstallDesktopUpdate = async () => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await desktopApi.installDesktopUpdate();
+      setNotice(res.message);
     } catch (err) {
       setError(String(err));
     } finally {
@@ -168,7 +259,9 @@ export default function App() {
           <XgpuCube />
           <div>
             <p className="brand-title">XGPU Desktop</p>
-            <p className="brand-sub">Native GPU Node</p>
+            <p className="brand-sub">
+              {desktopUpdate?.currentVersion ? `v${desktopUpdate.currentVersion} · Native GPU Node` : 'Native GPU Node'}
+            </p>
           </div>
         </div>
 
@@ -182,6 +275,9 @@ export default function App() {
             >
               <span>{item.label}</span>
               {item.id === 'logs' && logs.length > 0 && <small>{logs.length}</small>}
+              {item.id === 'sync' && pendingUpdatesCount > 0 && (
+                <small className="update-badge">{pendingUpdatesCount}</small>
+              )}
             </button>
           ))}
         </nav>
@@ -199,6 +295,41 @@ export default function App() {
       </aside>
 
       <main className="main-content">
+        {pendingUpdatesCount > 0 && (
+          <div className="alert alert-update">
+            <div className="update-banner-text">
+              <strong>Dostępne aktualizacje:</strong>{' '}
+              {desktopUpdateAvailable && `XGPU Desktop ${desktopUpdate.latestTag}`}
+              {desktopUpdateAvailable && agentUpdateAvailable && ' · '}
+              {agentUpdateAvailable &&
+                (preflight?.agentBinaryInstalled
+                  ? `xgpu-agent ${release.tag}`
+                  : `xgpu-agent ${release.tag} (do zainstalowania)`)}
+            </div>
+            <div className="btn-row">
+              {desktopUpdateAvailable && (
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy}
+                  onClick={handleInstallDesktopUpdate}
+                >
+                  Aktualizuj Desktop ({desktopUpdate.latestTag})
+                </button>
+              )}
+              {agentUpdateAvailable && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={busy}
+                  onClick={handleSyncRelease}
+                >
+                  {preflight?.agentBinaryInstalled ? `Aktualizuj agenta (${release.tag})` : `Zainstaluj agenta (${release.tag})`}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
         {error && <div className="alert alert-error">{error}</div>}
         {notice && <div className="alert alert-ok">{notice}</div>}
 
@@ -364,23 +495,77 @@ export default function App() {
           <>
             <div className="page-header">
               <div>
-                <h1>Synchronizacja agenta z repozytorium</h1>
+                <h1>Aktualizacje &amp; Sync z GitHub Releases</h1>
                 <p>
-                  Pobiera natywną binarkę dla bieżącego systemu z GitHub Releases (
-                  <code>{config?.releaseRepo}</code>) i weryfikuje podpis <code>SHA-256</code>.
+                  Przy każdym uruchomieniu GUI sprawdzane są aktualizacje zarówno dla{' '}
+                  <code>XGPU Desktop</code>, jak i natywnej binarki <code>xgpu-agent</code> (obowiązkowa weryfikacja{' '}
+                  <code>SHA-256</code>).
                 </p>
               </div>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={busy || checkingUpdates}
+                onClick={() => checkAllUpdates({ silent: false })}
+              >
+                {checkingUpdates ? 'Sprawdzanie…' : 'Sprawdź wszystko'}
+              </button>
             </div>
 
             <section className="card">
-              <h2>Zarządzanie wersją xgpu-agent</h2>
+              <h2>XGPU Desktop (aplikacja GUI)</h2>
               <div className="kv-row">
                 <span>Repozytorium</span>
-                <code>{config?.releaseRepo}</code>
+                <code>TBS093A/xgpu-desktop</code>
               </div>
               <div className="kv-row">
-                <span>Autoryzacja GitHub (dla prywatnego repo)</span>
-                <code>{config?.githubToken ? 'Token PAT skonfigurowany' : 'Brak (tylko publiczne repo lub env GITHUB_TOKEN)'}</code>
+                <span>Zainstalowana wersja</span>
+                <code>{desktopUpdate?.currentVersion ? `v${desktopUpdate.currentVersion}` : '—'}</code>
+              </div>
+              {desktopUpdate && (
+                <>
+                  <div className="kv-row">
+                    <span>Najnowsze wydanie</span>
+                    <code>
+                      {desktopUpdate.latestTag}
+                      {desktopUpdate.updateAvailable ? ' (dostępna aktualizacja)' : ' (aktualna)'}
+                    </code>
+                  </div>
+                  <div className="kv-row">
+                    <span>Instalator</span>
+                    <code>{desktopUpdate.assetName}</code>
+                  </div>
+                  <div className="kv-row">
+                    <span>Plik SHA-256</span>
+                    <code>{desktopUpdate.sha256Url ? 'Dostępny (wymagany)' : 'BRAK — blokada instalacji'}</code>
+                  </div>
+                </>
+              )}
+              <div className="btn-row" style={{ marginTop: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={busy || checkingUpdates}
+                  onClick={handleCheckDesktopUpdate}
+                >
+                  Sprawdź aktualizację Desktop
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy || checkingUpdates}
+                  onClick={handleInstallDesktopUpdate}
+                >
+                  Pobierz, zweryfikuj SHA-256 i aktualizuj Desktop
+                </button>
+              </div>
+            </section>
+
+            <section className="card">
+              <h2>xgpu-agent (binarka workera)</h2>
+              <div className="kv-row">
+                <span>Repozytorium</span>
+                <code>{config?.releaseRepo || 'TBS093A/xgpu-agent'}</code>
               </div>
               <div className="kv-row">
                 <span>Zainstalowana wersja</span>
@@ -390,7 +575,10 @@ export default function App() {
                 <>
                   <div className="kv-row">
                     <span>Najnowsze wydanie</span>
-                    <code>{release.tag}</code>
+                    <code>
+                      {release.tag}
+                      {agentUpdateAvailable ? ' (dostępna aktualizacja)' : ' (aktualna)'}
+                    </code>
                   </div>
                   <div className="kv-row">
                     <span>Artefakt</span>
@@ -403,10 +591,20 @@ export default function App() {
                 </>
               )}
               <div className="btn-row" style={{ marginTop: 8 }}>
-                <button type="button" className="btn btn-secondary" disabled={busy} onClick={handleCheckRelease}>
-                  Sprawdź nowe wydanie
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={busy || checkingUpdates}
+                  onClick={handleCheckRelease}
+                >
+                  Sprawdź nowe wydanie agenta
                 </button>
-                <button type="button" className="btn" disabled={busy} onClick={handleSyncRelease}>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy || checkingUpdates}
+                  onClick={handleSyncRelease}
+                >
                   Pobierz i zweryfikuj SHA-256
                 </button>
               </div>
@@ -452,19 +650,9 @@ export default function App() {
                   <label htmlFor="releaseRepo">Repozytorium wydań agenta (owner/repo)</label>
                   <input
                     id="releaseRepo"
-                    value={config.releaseRepo || 'TBS093A/render-app-scripts'}
+                    value={config.releaseRepo || 'TBS093A/xgpu-agent'}
                     onChange={(e) => setConfig({ ...config, releaseRepo: e.target.value })}
-                    placeholder="TBS093A/render-app-scripts"
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="githubToken">GitHub Token (PAT — dla prywatnego repozytorium)</label>
-                  <input
-                    id="githubToken"
-                    type="password"
-                    value={config.githubToken || ''}
-                    onChange={(e) => setConfig({ ...config, githubToken: e.target.value })}
-                    placeholder="github_pat_... (Contents: Read)"
+                    placeholder="TBS093A/xgpu-agent"
                   />
                 </div>
                 <div className="field">

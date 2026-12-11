@@ -1,6 +1,6 @@
 [package]
 name = "xgpu-desktop"
-version = "0.1.0"
+version = "0.2.0"
 description = "Cross-platform Tauri v2 tray app for XGPU native & container GPU agents"
 authors = ["TBS093A"]
 edition = "2021"
