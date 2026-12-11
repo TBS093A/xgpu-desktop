@@ -254,6 +254,7 @@ pub async fn run_preflight(cfg: &AgentConfig) -> PreflightReport {
         agent_binary_installed: agent_path.is_file(),
         agent_binary_path: agent_path.to_string_lossy().to_string(),
         agent_version,
+        agent_release: crate::release_sync::installed_release(&agent_path),
     }
 }
 

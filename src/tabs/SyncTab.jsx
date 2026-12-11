@@ -21,6 +21,15 @@ function ReleaseRows({ tag, upToDate, assetLabel, assetName, sha256Url }) {
   );
 }
 
+/** The release Sync installed and the commit the binary reports, e.g. "v0.6.0 (c4d2536)". */
+function installedAgent(preflight) {
+  if (!preflight?.agentBinaryInstalled) return 'niezainstalowana';
+  const commit = (preflight.agentVersion || '').replace(/^xgpu-agent\s+/, '');
+  const short = /^[0-9a-f]{40}$/i.test(commit) ? commit.slice(0, 7) : commit;
+  if (!preflight.agentRelease) return `nieznane wydanie${short ? ` (${short})` : ''}`;
+  return short ? `${preflight.agentRelease} (${short})` : preflight.agentRelease;
+}
+
 export default function SyncTab({ desktop }) {
   const { config, preflight, release, desktopUpdate, agentUpdateAvailable, busy, checkingUpdates, actions } = desktop;
   const locked = busy || checkingUpdates;
@@ -83,7 +92,7 @@ export default function SyncTab({ desktop }) {
               {config?.releaseRepo || 'TBS093A/xgpu-agent'}
             </Kv>
             <Kv label="Zainstalowana wersja" code>
-              {preflight?.agentVersion || 'niezainstalowana'}
+              {installedAgent(preflight)}
             </Kv>
             {release && (
               <ReleaseRows

@@ -204,7 +204,10 @@ pub struct PreflightReport {
     pub backend_detail: String,
     pub agent_binary_installed: bool,
     pub agent_binary_path: String,
+    /// What `xgpu-agent --version` prints: the commit the binary was built from.
     pub agent_version: Option<String>,
+    /// The release tag the desktop installed (None: not installed by this desktop's Sync).
+    pub agent_release: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
