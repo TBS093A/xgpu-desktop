@@ -1,0 +1,133 @@
+// XGPU design tokens: the one source of every colour, size and timing of the XGPU UIs.
+//
+// Shared 1:1 by xgpu-frontend (source of truth: src/styles/design/) and xgpu-desktop (a synced
+// copy in src/styles/design/, `npm run sync:design` there). Change it here, then sync.
+//
+// Two faces of the same values:
+//   - Sass variables ($xg-*) for compile-time maths (rgba(), mixins, media queries);
+//   - CSS custom properties (--xg-*) for run-time use (inline styles, theming, devtools).
+@use 'sass:color';
+
+// --- signature colours (do not change: the XGPU look) --------------------------------------------
+$xg-green: #005a19; // brand green: active nav, primary buttons, focus, cube
+$xg-graphite: #242b2f; // brand graphite: the page background
+
+// --- palette derived from the signature ----------------------------------------------------------
+$xg-green-bright: #00a432; // accents on dark surfaces (links, meters, success text) - 5.9:1 on graphite
+$xg-green-soft: #7ee39b; // readable green text on dark (badges)
+$xg-green-hover: color.adjust($xg-green, $lightness: 6%);
+$xg-green-active: color.adjust($xg-green, $lightness: -4%);
+
+$xg-bg: $xg-graphite;
+$xg-bg-deep: #1b2124; // sidebar, terminals, below the page
+$xg-surface: #2b3337; // cards, tables
+$xg-surface-raised: #323b40; // hover rows, modals
+$xg-surface-sunken: #1f2629; // inputs, code
+$xg-border: rgba(255, 255, 255, 0.08);
+$xg-border-strong: rgba(255, 255, 255, 0.16);
+$xg-border-brand: rgba(0, 164, 50, 0.55);
+
+$xg-text: #f2f5f3; // 14:1 on graphite
+$xg-text-muted: #a9b3b0; // 6.9:1 on graphite (was #a6a6a6)
+$xg-text-subtle: #7d8885; // 4.5:1 on graphite - hints only
+
+$xg-danger: #e5484d;
+$xg-danger-soft: #ff9ea2;
+$xg-warning: #f5a524;
+$xg-warning-soft: #ffd38a;
+$xg-info: #3b9eff;
+$xg-info-soft: #a6d1ff;
+$xg-queued: #e8e15a;
+
+// --- typography -----------------------------------------------------------------------------------
+$xg-font-sans: 'Neue Haas Unica', neue-haas-unica, Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+$xg-font-mono: ui-monospace, 'JetBrains Mono', SFMono-Regular, Menlo, Consolas, monospace;
+
+$xg-text-xs: 0.75rem; // 12
+$xg-text-sm: 0.8125rem; // 13
+$xg-text-md: 0.875rem; // 14 - body of the dashboard
+$xg-text-lg: 1rem; // 16
+$xg-text-xl: 1.25rem; // 20
+$xg-text-2xl: 1.625rem; // 26
+$xg-text-3xl: 2.25rem; // 36
+$xg-text-hero: clamp(2.5rem, 6vw, 4.5rem);
+
+$xg-weight-regular: 400;
+$xg-weight-medium: 500;
+$xg-weight-semibold: 600;
+$xg-weight-bold: 700;
+$xg-tracking-caps: 0.08em; // uppercase labels / section headings
+
+// --- spacing (4 px grid) ---------------------------------------------------------------------------
+$xg-space-1: 4px;
+$xg-space-2: 8px;
+$xg-space-3: 12px;
+$xg-space-4: 16px;
+$xg-space-5: 20px;
+$xg-space-6: 24px;
+$xg-space-8: 32px;
+$xg-space-10: 40px;
+$xg-space-12: 48px;
+
+// --- shape, depth, motion --------------------------------------------------------------------------
+$xg-radius-sm: 4px;
+$xg-radius-md: 6px;
+$xg-radius-lg: 10px;
+$xg-radius-pill: 999px;
+
+$xg-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+$xg-shadow-md: 0 6px 18px rgba(0, 0, 0, 0.35);
+$xg-shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.5);
+$xg-focus-ring: 0 0 0 2px $xg-bg, 0 0 0 4px $xg-green-bright;
+
+$xg-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+$xg-duration-fast: 120ms;
+$xg-duration: 200ms;
+
+// --- layout ------------------------------------------------------------------------------------------
+$xg-topbar-height: 60px;
+$xg-sidebar-width: 248px;
+$xg-content-max: 1440px;
+$xg-control-height: 36px;
+
+$xg-bp-sm: 600px;
+$xg-bp-md: 900px;
+$xg-bp-lg: 1200px;
+
+// --- the cube ------------------------------------------------------------------------------------------
+$xg-cube-face: rgba(0, 140, 0, 0.5);
+$xg-cube-edge: rgba(0, 210, 70, 0.75);
+$xg-cube-spin: 20s;
+
+// --- z-index -------------------------------------------------------------------------------------------
+$xg-z-sidebar: 50;
+$xg-z-topbar: 60;
+$xg-z-modal: 1000;
+
+// --- run-time copies ------------------------------------------------------------------------------------
+:root {
+    color-scheme: dark;
+
+    --xg-green: #{$xg-green};
+    --xg-green-bright: #{$xg-green-bright};
+    --xg-green-soft: #{$xg-green-soft};
+    --xg-graphite: #{$xg-graphite};
+    --xg-bg: #{$xg-bg};
+    --xg-bg-deep: #{$xg-bg-deep};
+    --xg-surface: #{$xg-surface};
+    --xg-surface-raised: #{$xg-surface-raised};
+    --xg-surface-sunken: #{$xg-surface-sunken};
+    --xg-border: #{$xg-border};
+    --xg-border-strong: #{$xg-border-strong};
+    --xg-text: #{$xg-text};
+    --xg-text-muted: #{$xg-text-muted};
+    --xg-text-subtle: #{$xg-text-subtle};
+    --xg-danger: #{$xg-danger};
+    --xg-warning: #{$xg-warning};
+    --xg-info: #{$xg-info};
+    --xg-font-sans: #{$xg-font-sans};
+    --xg-font-mono: #{$xg-font-mono};
+    --xg-radius-md: #{$xg-radius-md};
+    --xg-topbar-height: #{$xg-topbar-height};
+    --xg-sidebar-width: #{$xg-sidebar-width};
+}

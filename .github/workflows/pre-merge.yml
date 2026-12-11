@@ -112,6 +112,10 @@ jobs:
           rc=0
           npm install && npm run build || rc=$?
           python3 ci-gate.py result lint "$rc" "Vite React UI build"
+      # Advisory: src/styles/design is a copy of xgpu-frontend's design system (npm run sync:design).
+      - name: design system drift vs xgpu-frontend@develop (advisory)
+        continue-on-error: true
+        run: npm run check:design -- --github
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

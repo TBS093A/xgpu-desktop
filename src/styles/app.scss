@@ -1,0 +1,124 @@
+// XGPU Desktop: the shared XGPU design system (synced from xgpu-frontend, see scripts/sync-design.mjs)
+// plus the tray app's own shell. Do not edit styles/design/* here: change it in xgpu-frontend and
+// run `npm run sync:design`.
+@use 'design' as *;
+@use 'design/base';
+@use 'design/primitives';
+
+html,
+body,
+#root {
+    height: 100%;
+}
+
+body {
+    overflow: hidden;
+}
+
+.dt-shell {
+    display: grid;
+    grid-template-columns: 236px minmax(0, 1fr);
+    height: 100vh;
+
+    @include down($xg-bp-sm) {
+        grid-template-columns: 64px minmax(0, 1fr);
+    }
+}
+
+.dt-sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: $xg-space-6;
+    min-height: 0;
+    overflow-y: auto;
+    padding: $xg-space-5 $xg-space-3;
+    background: $xg-bg-deep;
+    border-right: 1px solid $xg-border;
+
+    &__brand {
+        padding: 0 $xg-space-2;
+    }
+
+    .xg-nav__item i {
+        display: inline-grid;
+        place-items: center;
+    }
+
+    &__footer {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: $xg-space-2;
+        margin-top: auto;
+        padding: $xg-space-4 $xg-space-2 0;
+        border-top: 1px solid $xg-border;
+        font-size: $xg-text-xs;
+        color: $xg-text-muted;
+    }
+
+    // Narrow window: icons only.
+    @include down($xg-bp-sm) {
+        padding-inline: $xg-space-2;
+
+        &__brand > div:last-child,
+        &__footer,
+        .xg-nav__label,
+        .xg-nav__count {
+            @include visually-hidden;
+        }
+
+        .xg-nav__item {
+            justify-content: center;
+            padding: 0;
+        }
+    }
+}
+
+.dt-main {
+    display: flex;
+    flex-direction: column;
+    gap: $xg-space-5;
+    min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
+    padding: $xg-space-6 $xg-space-8 $xg-space-8;
+
+    @include down($xg-bp-sm) {
+        padding: $xg-space-4;
+    }
+}
+
+.dt-stack {
+    display: flex;
+    flex-direction: column;
+    gap: $xg-space-5;
+}
+
+// The logs tab fills the window so the terminal scrolls, not the page.
+.dt-fill {
+    flex: 1;
+    min-height: 320px;
+}
+
+.dt-terminal {
+    flex: 1;
+    min-height: 0;
+}
+
+.dt-log-filter {
+    width: 220px;
+}
+
+.dt-grid-2 {
+    grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+}
+
+.dt-card-actions {
+    margin-top: auto;
+    padding-top: $xg-space-2;
+}
+
+.dt-update {
+    align-items: center;
+    flex-wrap: wrap;
+}
