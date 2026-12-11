@@ -4,13 +4,14 @@ import { desktopApi, subscribeEvent } from '../services/tauriBridge';
 import { isNewerSemver } from '../utils/semver';
 
 const LOG_BUFFER = 2000;
-const GPU_POLL_MS = 5000;
+const LIVE_POLL_MS = 3000;
 
 export function useDesktop() {
   const [config, setConfig] = useState(null);
   const [status, setStatus] = useState({ state: 'STOPPED', runnerMode: 'native', pid: null });
   const [preflight, setPreflight] = useState(null);
   const [gpus, setGpus] = useState([]);
+  const [nodeLiveStatus, setNodeLiveStatus] = useState(null);
   const [logs, setLogs] = useState([]);
   const [release, setRelease] = useState(null);
   const [desktopUpdate, setDesktopUpdate] = useState(null);
@@ -45,17 +46,19 @@ export function useDesktop() {
 
   const refreshAll = useCallback(async () => {
     try {
-      const [cfg, st, pf, existingLogs] = await Promise.all([
+      const [cfg, st, pf, existingLogs, live] = await Promise.all([
         desktopApi.getConfig(),
         desktopApi.getAgentStatus(),
         desktopApi.getPreflight(),
         desktopApi.getAgentLogs(),
+        desktopApi.getNodeLiveStatus().catch(() => null),
       ]);
       setConfig(cfg);
       setStatus(st);
       setPreflight(pf);
       setGpus(pf.gpus || []);
       setLogs(existingLogs || []);
+      setNodeLiveStatus(live || null);
     } catch (err) {
       setError(String(err));
     }
@@ -94,16 +97,21 @@ export function useDesktop() {
     subscribeEvent('agent://status', setStatus).then((fn) => {
       unsubStatus = fn;
     });
-    const gpuTimer = setInterval(async () => {
-      try {
-        setGpus((await desktopApi.getGpus()) || []);
-      } catch {
-        // transient nvidia-smi errors
+    const liveTimer = setInterval(async () => {
+      const [gpuRes, liveRes] = await Promise.allSettled([
+        desktopApi.getGpus(),
+        desktopApi.getNodeLiveStatus(),
+      ]);
+      if (gpuRes.status === 'fulfilled') {
+        setGpus(gpuRes.value || []);
       }
-    }, GPU_POLL_MS);
+      if (liveRes.status === 'fulfilled') {
+        setNodeLiveStatus(liveRes.value || null);
+      }
+    }, LIVE_POLL_MS);
 
     return () => {
-      clearInterval(gpuTimer);
+      clearInterval(liveTimer);
       unsubLog();
       unsubStatus();
     };
@@ -130,6 +138,7 @@ export function useDesktop() {
     saveConfig: run(async () => {
       setConfig(await desktopApi.saveConfig(config));
       await reloadPreflight();
+      setNodeLiveStatus(await desktopApi.getNodeLiveStatus().catch(() => null));
       return 'Konfiguracja zapisana.';
     }),
     checkRelease: run(async () => {
@@ -166,6 +175,7 @@ export function useDesktop() {
     status,
     preflight,
     gpus,
+    nodeLiveStatus,
     logs,
     release,
     desktopUpdate,

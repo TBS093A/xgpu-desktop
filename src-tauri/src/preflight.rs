@@ -1,7 +1,7 @@
 //! Cross-platform host preflight scanner (Windows & Linux) — zero Docker required for native mode.
 
 use crate::config_store::managed_agent_binary_path;
-use crate::domain::{AgentConfig, GpuSample, PreflightReport, ToolCheck};
+use crate::domain::{AgentConfig, GpuSample, NodeLiveStatus, PreflightReport, ToolCheck};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Command;
@@ -22,8 +22,26 @@ fn hidden_command(program: &str) -> Command {
     cmd
 }
 
+fn parse_opt_f64(part: Option<&&str>) -> Option<f64> {
+    let val = part?.parse::<f64>().ok()?;
+    if val.is_finite() {
+        Some((val * 10.0).round() / 10.0)
+    } else {
+        None
+    }
+}
+
+fn parse_opt_u32(part: Option<&&str>) -> Option<u32> {
+    let val = part?.parse::<f64>().ok()?;
+    if val.is_finite() && val >= 0.0 {
+        Some(val.round() as u32)
+    } else {
+        None
+    }
+}
+
 /// Parse CSV lines from:
-/// `nvidia-smi --query-gpu=index,uuid,name,memory.total,memory.used,utilization.gpu,temperature.gpu --format=csv,noheader,nounits`
+/// `nvidia-smi --query-gpu=index,uuid,name,memory.total,memory.used,utilization.gpu,temperature.gpu,power.draw,power.limit,clocks.current.sm --format=csv,noheader,nounits`
 pub fn parse_nvidia_smi_csv(raw: &str) -> Vec<GpuSample> {
     let mut gpus = Vec::new();
     for line in raw.lines() {
@@ -39,10 +57,10 @@ pub fn parse_nvidia_smi_csv(raw: &str) -> Vec<GpuSample> {
         let memory_total_mb = parts[3].parse::<f64>().unwrap_or(0.0) as u64;
         let memory_used_mb = parts[4].parse::<f64>().unwrap_or(0.0) as u64;
         let utilization_pct = parts[5].parse::<f64>().unwrap_or(0.0) as u32;
-        let temperature_c = parts
-            .get(6)
-            .and_then(|s| s.parse::<f64>().ok())
-            .map(|v| v as u32);
+        let temperature_c = parse_opt_u32(parts.get(6));
+        let power_draw_w = parse_opt_f64(parts.get(7));
+        let power_limit_w = parse_opt_f64(parts.get(8));
+        let sm_clock_mhz = parse_opt_u32(parts.get(9));
         gpus.push(GpuSample {
             index,
             uuid,
@@ -51,6 +69,9 @@ pub fn parse_nvidia_smi_csv(raw: &str) -> Vec<GpuSample> {
             memory_used_mb,
             utilization_pct,
             temperature_c,
+            power_draw_w,
+            power_limit_w,
+            sm_clock_mhz,
         });
     }
     gpus
@@ -65,7 +86,7 @@ pub fn query_gpus() -> Vec<GpuSample> {
     for bin in candidates {
         if let Ok(out) = hidden_command(bin)
             .args([
-                "--query-gpu=index,uuid,name,memory.total,memory.used,utilization.gpu,temperature.gpu",
+                "--query-gpu=index,uuid,name,memory.total,memory.used,utilization.gpu,temperature.gpu,power.draw,power.limit,clocks.current.sm",
                 "--format=csv,noheader,nounits",
             ])
             .output()
@@ -76,6 +97,24 @@ pub fn query_gpus() -> Vec<GpuSample> {
         }
     }
     Vec::new()
+}
+
+pub async fn fetch_node_live_status(cfg: &AgentConfig) -> Option<NodeLiveStatus> {
+    let token = cfg.server_token.trim();
+    let base = cfg.backend_url.trim().trim_end_matches('/');
+    if token.is_empty() || base.is_empty() {
+        return None;
+    }
+    let url = format!("{base}/agent/v1/status");
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+        .ok()?;
+    let resp = client.get(&url).bearer_auth(token).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    resp.json::<NodeLiveStatus>().await.ok()
 }
 
 fn find_in_path(candidates: &[&str]) -> Option<String> {
@@ -227,9 +266,10 @@ pub async fn run_preflight(cfg: &AgentConfig) -> PreflightReport {
         .build()
     {
         Ok(client) => match client.get(&health_url).send().await {
-            Ok(resp) if resp.status().is_success() => {
-                (true, format!("HTTP {} ({})", resp.status().as_u16(), health_url))
-            }
+            Ok(resp) if resp.status().is_success() => (
+                true,
+                format!("HTTP {} ({})", resp.status().as_u16(), health_url),
+            ),
             Ok(resp) => (
                 false,
                 format!("HTTP {} from {}", resp.status().as_u16(), health_url),
@@ -269,6 +309,58 @@ mod tests {
         assert_eq!(gpus[0].uuid, "GPU-aaaa-1111");
         assert_eq!(gpus[0].memory_total_mb, 24564);
         assert_eq!(gpus[0].temperature_c, Some(54));
+        assert_eq!(gpus[0].power_draw_w, None);
         assert_eq!(gpus[1].temperature_c, None);
+    }
+
+    #[test]
+    fn parses_nvidia_smi_csv_with_power_and_clock() {
+        let sample = "0, GPU-aaaa-1111, NVIDIA GeForce RTX 4090, 24564, 12288, 92, 71, 345.67, 450.00, 2520\n\
+                      1, GPU-bbbb-2222, NVIDIA L4, 23034, 512, 0, 38, [N/A], [Not Supported], [N/A]\n";
+        let gpus = parse_nvidia_smi_csv(sample);
+        assert_eq!(gpus.len(), 2);
+        assert_eq!(gpus[0].power_draw_w, Some(345.7));
+        assert_eq!(gpus[0].power_limit_w, Some(450.0));
+        assert_eq!(gpus[0].sm_clock_mhz, Some(2520));
+        assert_eq!(gpus[1].power_draw_w, None);
+        assert_eq!(gpus[1].power_limit_w, None);
+        assert_eq!(gpus[1].sm_clock_mhz, None);
+    }
+
+    #[test]
+    fn deserializes_node_live_status_from_backend_snake_case() {
+        let raw = r#"{
+            "server_id": 7,
+            "name": "home-4090",
+            "status": "ONLINE",
+            "lifecycle_state": "SCHEDULABLE",
+            "site": "home-lab",
+            "tasks_limit": 2,
+            "last_heartbeat_at": "2026-12-11T12:00:00",
+            "active_workloads": [
+                {
+                    "attempt_id": 42,
+                    "job_id": "abc12345-6789",
+                    "task_id": 10,
+                    "task_index": 0,
+                    "workload_type": "lora-finetune",
+                    "status": "RUNNING",
+                    "progress": 0.65,
+                    "allocated_gpu_uuids": ["GPU-aaaa-1111"],
+                    "allocated_cpu_cores": 4.0,
+                    "allocated_ram_mb": 16384
+                }
+            ]
+        }"#;
+        let parsed: NodeLiveStatus = serde_json::from_str(raw).expect("valid NodeLiveStatus");
+        assert_eq!(parsed.server_id, 7);
+        assert_eq!(parsed.name, "home-4090");
+        assert_eq!(parsed.tasks_limit, 2);
+        assert_eq!(parsed.active_workloads.len(), 1);
+        assert_eq!(parsed.active_workloads[0].workload_type, "lora-finetune");
+        assert_eq!(
+            parsed.active_workloads[0].allocated_gpu_uuids,
+            vec!["GPU-aaaa-1111"]
+        );
     }
 }

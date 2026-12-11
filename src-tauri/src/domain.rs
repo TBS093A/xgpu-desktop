@@ -108,10 +108,7 @@ impl AgentConfig {
         let mut env = BTreeMap::new();
         env.insert("XGPU_BACKEND_URL".into(), self.backend_url.trim().into());
         env.insert("XGPU_SERVER_TOKEN".into(), self.server_token.trim().into());
-        env.insert(
-            "XGPU_RUNNER".into(),
-            self.runner_mode.as_env_value().into(),
-        );
+        env.insert("XGPU_RUNNER".into(), self.runner_mode.as_env_value().into());
         env.insert("XGPU_CAPABILITIES".into(), self.capabilities.join(","));
         if !self.site.trim().is_empty() {
             env.insert("XGPU_SITE".into(), self.site.trim().into());
@@ -146,6 +143,55 @@ pub struct GpuSample {
     pub memory_used_mb: u64,
     pub utilization_pct: u32,
     pub temperature_c: Option<u32>,
+    pub power_draw_w: Option<f64>,
+    pub power_limit_w: Option<f64>,
+    pub sm_clock_mhz: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveWorkload {
+    #[serde(alias = "attempt_id")]
+    pub attempt_id: i64,
+    #[serde(alias = "job_id")]
+    pub job_id: String,
+    #[serde(alias = "task_id")]
+    pub task_id: i64,
+    #[serde(alias = "task_index")]
+    pub task_index: i64,
+    #[serde(alias = "workload_type")]
+    pub workload_type: String,
+    pub status: String,
+    #[serde(default)]
+    pub progress: f64,
+    #[serde(default, alias = "assigned_at")]
+    pub assigned_at: Option<String>,
+    #[serde(default, alias = "started_at")]
+    pub started_at: Option<String>,
+    #[serde(default, alias = "allocated_gpu_uuids")]
+    pub allocated_gpu_uuids: Vec<String>,
+    #[serde(default, alias = "allocated_cpu_cores")]
+    pub allocated_cpu_cores: f64,
+    #[serde(default, alias = "allocated_ram_mb")]
+    pub allocated_ram_mb: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NodeLiveStatus {
+    #[serde(alias = "server_id")]
+    pub server_id: i64,
+    pub name: String,
+    pub status: String,
+    #[serde(alias = "lifecycle_state")]
+    pub lifecycle_state: String,
+    pub site: String,
+    #[serde(alias = "tasks_limit")]
+    pub tasks_limit: i64,
+    #[serde(default, alias = "last_heartbeat_at")]
+    pub last_heartbeat_at: Option<String>,
+    #[serde(default, alias = "active_workloads")]
+    pub active_workloads: Vec<ActiveWorkload>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -27,6 +27,7 @@ export const desktopApi = {
   saveConfig: (config) => callCommand('save_config', { config }),
   getPreflight: () => callCommand('get_preflight'),
   getGpus: () => callCommand('get_gpus'),
+  getNodeLiveStatus: () => callCommand('get_node_live_status'),
   getAgentStatus: () => callCommand('get_agent_status'),
   getAgentLogs: () => callCommand('get_agent_logs'),
   clearAgentLogs: () => callCommand('clear_agent_logs'),
@@ -81,6 +82,8 @@ function previewFallback(name, args) {
       });
     case 'get_gpus':
       return Promise.resolve([]);
+    case 'get_node_live_status':
+      return Promise.resolve(null);
     case 'get_agent_status':
       return Promise.resolve({
         state: 'STOPPED',

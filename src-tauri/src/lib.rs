@@ -9,7 +9,8 @@ pub mod tray;
 
 use config_store::{config_file_path, load_config_from, save_config_to};
 use domain::{
-    AgentConfig, AgentStatusSnapshot, GpuSample, LogEntry, PreflightReport, ReleaseInfo, SyncResult,
+    AgentConfig, AgentStatusSnapshot, GpuSample, LogEntry, NodeLiveStatus, PreflightReport,
+    ReleaseInfo, SyncResult,
 };
 use process_manager::AgentProcessManager;
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
@@ -38,6 +39,12 @@ async fn get_preflight() -> PreflightReport {
 #[tauri::command]
 fn get_gpus() -> Vec<GpuSample> {
     preflight::query_gpus()
+}
+
+#[tauri::command]
+async fn get_node_live_status() -> Option<NodeLiveStatus> {
+    let cfg = load_config_from(&config_file_path());
+    preflight::fetch_node_live_status(&cfg).await
 }
 
 #[tauri::command]
@@ -190,6 +197,7 @@ pub fn run() {
             save_config,
             get_preflight,
             get_gpus,
+            get_node_live_status,
             get_agent_status,
             get_agent_logs,
             clear_agent_logs,
