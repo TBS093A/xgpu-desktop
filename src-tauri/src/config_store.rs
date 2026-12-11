@@ -1,6 +1,6 @@
 //! Persistent configuration store and cross-platform binary path resolution.
 
-use crate::domain::AgentConfig;
+use crate::domain::{AgentConfig, DEFAULT_AGENT_REPO, LEGACY_AGENT_REPO};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -23,11 +23,21 @@ pub fn managed_agent_binary_path() -> PathBuf {
     app_data_dir().join("bin").join(bin_name)
 }
 
+pub fn desktop_updates_dir() -> PathBuf {
+    app_data_dir().join("updates")
+}
+
 pub fn load_config_from(path: &Path) -> AgentConfig {
-    match fs::read_to_string(path) {
+    let mut cfg: AgentConfig = match fs::read_to_string(path) {
         Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
         Err(_) => AgentConfig::default(),
+    };
+    if cfg.release_repo.trim().is_empty()
+        || cfg.release_repo.trim().eq_ignore_ascii_case(LEGACY_AGENT_REPO)
+    {
+        cfg.release_repo = DEFAULT_AGENT_REPO.to_string();
     }
+    cfg
 }
 
 pub fn save_config_to(path: &Path, cfg: &AgentConfig) -> Result<(), String> {
@@ -69,6 +79,7 @@ mod tests {
         let loaded = load_config_from(&path);
         assert_eq!(loaded.backend_url, "https://api.xgpu.local");
         assert_eq!(loaded.runner_mode, RunnerMode::Native);
+        assert_eq!(loaded.release_repo, DEFAULT_AGENT_REPO);
 
         let env = loaded.to_agent_env();
         assert_eq!(env.get("XGPU_RUNNER").map(String::as_str), Some("native"));
@@ -76,5 +87,30 @@ mod tests {
             env.get("XGPU_NATIVE_TOOLS").map(String::as_str),
             Some("blender=/usr/bin/blender")
         );
+    }
+
+    #[test]
+    fn migrates_legacy_release_repo_and_ignores_removed_github_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let legacy_json = r#"{
+            "backendUrl": "https://api.xgpu.local",
+            "serverToken": "tok-123",
+            "runnerMode": "native",
+            "capabilities": ["blender-render"],
+            "site": "home",
+            "workDir": "/tmp/work",
+            "gpus": "auto",
+            "releaseRepo": "TBS093A/render-app-scripts",
+            "githubToken": "old-unused-token",
+            "includePrerelease": false,
+            "minimizeToTray": true,
+            "autoStartAgent": false,
+            "nativeTools": {}
+        }"#;
+        fs::write(&path, legacy_json).unwrap();
+        let loaded = load_config_from(&path);
+        assert_eq!(loaded.release_repo, DEFAULT_AGENT_REPO);
+        assert_eq!(loaded.backend_url, "https://api.xgpu.local");
     }
 }

@@ -34,6 +34,8 @@ export const desktopApi = {
   stopAgent: () => callCommand('stop_agent'),
   checkAgentRelease: () => callCommand('check_agent_release'),
   syncAgentRelease: () => callCommand('sync_agent_release'),
+  checkDesktopUpdate: () => callCommand('check_desktop_update'),
+  installDesktopUpdate: () => callCommand('install_desktop_update'),
 };
 
 // Lightweight browser preview fallback when running `npm run dev` outside Tauri shell.
@@ -45,7 +47,7 @@ let previewConfig = {
   site: 'local-desktop',
   workDir: '~/xgpu-desktop/work',
   gpus: 'auto',
-  releaseRepo: 'TBS093A/render-app-scripts',
+  releaseRepo: 'TBS093A/xgpu-agent',
   includePrerelease: false,
   minimizeToTray: true,
   autoStartAgent: false,

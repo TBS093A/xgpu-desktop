@@ -1,6 +1,6 @@
 @use 'sass:color';
 
-// XGPU Desktop Theme — aligned 1:1 with render-app-frontend/src/styles/general.scss & small.cube.scss
+// XGPU Desktop Theme — aligned 1:1 with xgpu-frontend/src/styles/general.scss & small.cube.scss
 
 $first-color: rgba(0, 90, 25, 1);
 $first-color-bright: #009c2b;
@@ -385,9 +385,28 @@ body,
     background: rgba(0, 90, 25, 0.35);
     border: 1px solid $first-color-bright;
   }
+
+  &.alert-update {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    background: rgba(0, 90, 25, 0.25);
+    border: 1px solid $first-color-bright;
+  }
 }
 
-// Rotating mini green cube inspired by render-app-frontend/src/styles/small.cube.scss
+.update-badge {
+  background: $first-color-bright;
+  color: #ffffff;
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+// Rotating mini green cube inspired by xgpu-frontend/src/styles/small.cube.scss
 .xgpu-cube-scene {
   width: 30px;
   height: 30px;

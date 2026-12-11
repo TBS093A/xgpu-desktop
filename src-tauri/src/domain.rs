@@ -40,6 +40,10 @@ pub enum AgentLifecycleState {
     Error,
 }
 
+pub const DEFAULT_AGENT_REPO: &str = "TBS093A/xgpu-agent";
+pub const LEGACY_AGENT_REPO: &str = "TBS093A/render-app-scripts";
+pub const DESKTOP_RELEASE_REPO: &str = "TBS093A/xgpu-desktop";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentConfig {
@@ -51,8 +55,6 @@ pub struct AgentConfig {
     pub work_dir: String,
     pub gpus: String,
     pub release_repo: String,
-    #[serde(default)]
-    pub github_token: String,
     pub include_prerelease: bool,
     pub minimize_to_tray: bool,
     pub auto_start_agent: bool,
@@ -80,8 +82,7 @@ impl Default for AgentConfig {
             site: "local-desktop".to_string(),
             work_dir: default_work,
             gpus: "auto".to_string(),
-            release_repo: "TBS093A/render-app-scripts".to_string(),
-            github_token: String::new(),
+            release_repo: DEFAULT_AGENT_REPO.to_string(),
             include_prerelease: false,
             minimize_to_tray: true,
             auto_start_agent: false,
@@ -189,6 +190,29 @@ pub struct SyncResult {
     pub installed_path: String,
     pub sha256: String,
     pub verified: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopUpdateInfo {
+    pub current_version: String,
+    pub latest_tag: String,
+    pub update_available: bool,
+    pub asset_name: String,
+    pub download_url: String,
+    pub sha256_url: Option<String>,
+    pub published_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopUpdateResult {
+    pub tag: String,
+    pub installer_path: String,
+    pub sha256: String,
+    pub verified: bool,
+    pub launched: bool,
+    pub message: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
