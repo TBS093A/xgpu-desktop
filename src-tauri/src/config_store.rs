@@ -1,6 +1,6 @@
 //! Persistent configuration store and cross-platform binary path resolution.
 
-use crate::domain::{AgentConfig, DEFAULT_AGENT_REPO, LEGACY_AGENT_REPO};
+use crate::domain::{normalize_capabilities, AgentConfig, DEFAULT_AGENT_REPO, LEGACY_AGENT_REPO};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -37,6 +37,8 @@ pub fn load_config_from(path: &Path) -> AgentConfig {
     {
         cfg.release_repo = DEFAULT_AGENT_REPO.to_string();
     }
+    // Saved configs may still list the legacy "ai-inference", which no workload matches.
+    cfg.capabilities = normalize_capabilities(&cfg.capabilities);
     cfg
 }
 
@@ -112,5 +114,37 @@ mod tests {
         let loaded = load_config_from(&path);
         assert_eq!(loaded.release_repo, DEFAULT_AGENT_REPO);
         assert_eq!(loaded.backend_url, "https://api.xgpu.local");
+    }
+
+    #[test]
+    fn replaces_the_legacy_ai_inference_capability_with_real_workloads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let mut cfg = AgentConfig::default();
+        cfg.capabilities = vec![
+            "blender-render".into(),
+            "ai-inference".into(),
+            "lora-finetune".into(),
+        ];
+        save_config_to(&path, &cfg).unwrap();
+
+        let loaded = load_config_from(&path);
+        assert_eq!(
+            loaded.capabilities,
+            vec![
+                "blender-render",
+                "batch-inference",
+                "inference-server",
+                "image-generation",
+                "lora-finetune"
+            ]
+        );
+        assert_eq!(
+            loaded.to_agent_env().get("XGPU_CAPABILITIES").map(String::as_str),
+            Some("blender-render,batch-inference,inference-server,image-generation,lora-finetune")
+        );
+        assert!(!AgentConfig::default()
+            .capabilities
+            .contains(&"ai-inference".to_string()));
     }
 }

@@ -212,11 +212,11 @@ pub async fn run_preflight(cfg: &AgentConfig) -> PreflightReport {
         match t.name.as_str() {
             "blender" => recommended.push("blender-render".to_string()),
             "ffmpeg" => recommended.push("video-encode".to_string()),
-            "python" => {
-                recommended.push("ai-inference".to_string());
-                recommended.push("lora-finetune".to_string());
-                recommended.push("inference-server".to_string());
-            }
+            "python" => recommended.extend(
+                crate::domain::PYTHON_AI_CAPABILITIES
+                    .iter()
+                    .map(|c| c.to_string()),
+            ),
             _ => {}
         }
     }
