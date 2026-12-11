@@ -101,15 +101,19 @@ jobs:
         run: |
           set -uo pipefail
           rc=0
-          assets=()
+          mkdir -p release-assets
           if [ -d dist ]; then
-            for f in dist/*.exe dist/*.deb; do
-              if [ -f "$f" ]; then
-                (cd dist && sha256sum "$(basename "$f")" > "$(basename "$f").sha256")
-                assets+=("$f" "${f}.sha256")
-              fi
-            done
+            while IFS= read -r -d '' f; do
+              cp "$f" release-assets/
+            done < <(find dist -type f \( -name '*.exe' -o -name '*.deb' \) -print0)
           fi
+          assets=()
+          for f in release-assets/*.exe release-assets/*.deb; do
+            if [ -f "$f" ]; then
+              (cd release-assets && sha256sum "$(basename "$f")" > "$(basename "$f").sha256")
+              assets+=("$f" "${f}.sha256")
+            fi
+          done
           gh release create "v$VERSION" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$SHA" \
