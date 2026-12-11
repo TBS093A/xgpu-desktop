@@ -79,8 +79,7 @@ impl AgentProcessManager {
         }
     }
 
-    pub fn status(&self) -> AgentStatusSnapshot {
-        let guard = self.inner.lock().unwrap();
+    fn snapshot_locked(guard: &SupervisorInner) -> AgentStatusSnapshot {
         AgentStatusSnapshot {
             state: guard.state,
             pid: guard.pid,
@@ -89,6 +88,11 @@ impl AgentProcessManager {
             last_error: guard.last_error.clone(),
             agent_binary_path: guard.binary_path.to_string_lossy().to_string(),
         }
+    }
+
+    pub fn status(&self) -> AgentStatusSnapshot {
+        let guard = self.inner.lock().unwrap();
+        Self::snapshot_locked(&guard)
     }
 
     pub async fn start<F>(&self, cfg: &AgentConfig, on_log: F) -> Result<AgentStatusSnapshot, String>
@@ -105,7 +109,7 @@ impl AgentProcessManager {
             if guard.state == AgentLifecycleState::Running
                 || guard.state == AgentLifecycleState::Starting
             {
-                return Ok(self.status());
+                return Ok(Self::snapshot_locked(&guard));
             }
             guard.binary_path.clone()
         };
@@ -228,5 +232,28 @@ mod tests {
         let logs = mgr.logs();
         assert_eq!(logs.len(), MAX_LOG_LINES);
         assert_eq!(logs.first().unwrap().line, "line-50");
+    }
+
+    #[tokio::test]
+    async fn start_while_running_returns_status_without_deadlocking() {
+        let mgr = AgentProcessManager::new(PathBuf::from("/nonexistent/xgpu-agent"));
+        {
+            let mut guard = mgr.inner.lock().unwrap();
+            guard.state = AgentLifecycleState::Running;
+            guard.pid = Some(4242);
+        }
+        let mut cfg = AgentConfig::default();
+        cfg.server_token = "tok-test".into();
+
+        let snap = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            mgr.start(&cfg, |_| {}),
+        )
+        .await
+        .expect("start() must not deadlock when already Running")
+        .expect("start() should return existing Running snapshot");
+
+        assert_eq!(snap.state, AgentLifecycleState::Running);
+        assert_eq!(snap.pid, Some(4242));
     }
 }
