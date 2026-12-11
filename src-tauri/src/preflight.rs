@@ -189,7 +189,7 @@ pub async fn run_preflight(cfg: &AgentConfig) -> PreflightReport {
             },
             "--version",
             &cfg.native_tools,
-            false,
+            true, // Optional: the agent builds each AI job's Python itself (uv).
         ),
         probe_tool(
             "docker",
@@ -212,14 +212,15 @@ pub async fn run_preflight(cfg: &AgentConfig) -> PreflightReport {
         match t.name.as_str() {
             "blender" => recommended.push("blender-render".to_string()),
             "ffmpeg" => recommended.push("video-encode".to_string()),
-            "python" => recommended.extend(
-                crate::domain::PYTHON_AI_CAPABILITIES
-                    .iter()
-                    .map(|c| c.to_string()),
-            ),
             _ => {}
         }
     }
+    // No host Python needed: the agent installs the Python version each AI job asks for (uv).
+    recommended.extend(
+        crate::domain::PYTHON_AI_CAPABILITIES
+            .iter()
+            .map(|c| c.to_string()),
+    );
 
     let health_url = format!("{}/health/ready", cfg.backend_url.trim_end_matches('/'));
     let (backend_reachable, backend_detail) = match reqwest::Client::builder()
