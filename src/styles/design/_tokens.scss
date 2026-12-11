@@ -40,7 +40,9 @@ $xg-info-soft: #a6d1ff;
 $xg-queued: #e8e15a;
 
 // --- typography -----------------------------------------------------------------------------------
-$xg-font-sans: 'Neue Haas Unica', neue-haas-unica, Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+// 'Inter Variable' is bundled (@fontsource-variable/inter, imported by the app entry), so the UI
+// looks the same on every machine; the brand face wins where it is installed.
+$xg-font-sans: 'Neue Haas Unica', neue-haas-unica, 'Inter Variable', Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
 $xg-font-mono: ui-monospace, 'JetBrains Mono', SFMono-Regular, Menlo, Consolas, monospace;
 
 $xg-text-xs: 0.75rem; // 12
