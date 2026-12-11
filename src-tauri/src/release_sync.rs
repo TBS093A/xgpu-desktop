@@ -2,7 +2,8 @@
 //!
 //! Security invariant (SEC05/SEC08): Every downloaded binary is verified against its published
 //! `.sha256` digest before being atomically moved into place; mismatched digests are rejected and
-//! never executed.
+//! never executed. Supports both public repositories and private repositories via GitHub PAT
+//! (`Authorization: Bearer <token>` + `Accept: application/octet-stream` on API asset URLs).
 
 use crate::config_store::managed_agent_binary_path;
 use crate::domain::{ReleaseInfo, SyncResult};
@@ -14,6 +15,7 @@ use std::path::Path;
 #[derive(Debug, Deserialize)]
 struct GhAsset {
     name: String,
+    url: String,
     browser_download_url: String,
 }
 
@@ -24,6 +26,40 @@ struct GhRelease {
     draft: bool,
     published_at: Option<String>,
     assets: Vec<GhAsset>,
+}
+
+/// Resolve an optional GitHub token from explicit config first, then `GITHUB_TOKEN` / `GH_TOKEN`.
+pub fn resolve_github_token(explicit: Option<&str>) -> Option<String> {
+    if let Some(tok) = explicit {
+        let trimmed = tok.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    for env_key in ["GITHUB_TOKEN", "GH_TOKEN"] {
+        if let Ok(val) = std::env::var(env_key) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Choose the proper asset download URL: private repos MUST use the GitHub API asset endpoint
+/// (`asset.url` with `Accept: application/octet-stream` + Bearer token), while public repos can
+/// use `browser_download_url` directly.
+pub fn select_asset_download_url(
+    api_url: &str,
+    browser_url: &str,
+    has_token: bool,
+) -> String {
+    if has_token && !api_url.trim().is_empty() {
+        api_url.to_string()
+    } else {
+        browser_url.to_string()
+    }
 }
 
 /// Canonical release asset filename for a target `(os, arch)` pair.
@@ -72,9 +108,11 @@ pub fn verify_sha256(bytes: &[u8], expected_hex: &str) -> Result<String, String>
 pub async fn check_latest_release(
     repo: &str,
     include_prerelease: bool,
+    github_token: Option<&str>,
 ) -> Result<ReleaseInfo, String> {
     let asset_name = expected_asset_name(std::env::consts::OS, std::env::consts::ARCH)?;
     let sha_name = format!("{asset_name}.sha256");
+    let token = resolve_github_token(github_token);
 
     let url = format!("https://api.github.com/repos/{repo}/releases");
     let client = reqwest::Client::builder()
@@ -83,17 +121,35 @@ pub async fn check_latest_release(
         .build()
         .map_err(|e| format!("HTTP client init failed: {e}"))?;
 
-    let releases: Vec<GhRelease> = client
+    let mut req = client
         .get(&url)
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28");
+    if let Some(ref tok) = token {
+        req = req.bearer_auth(tok);
+    }
+
+    let resp = req
         .send()
         .await
-        .map_err(|e| format!("Failed to query GitHub releases: {e}"))?
+        .map_err(|e| format!("Failed to query GitHub releases: {e}"))?;
+
+    if resp.status() == reqwest::StatusCode::NOT_FOUND && token.is_none() {
+        return Err(format!(
+            "GitHub API 404 dla {repo}: repozytorium jest prywatne lub nie ma wydań. \
+             Podaj GitHub Token (PAT z uprawnieniem Contents: Read) w zakładce Konfiguracja \
+             albo zmień widoczność repozytorium na Public."
+        ));
+    }
+
+    let releases: Vec<GhRelease> = resp
         .error_for_status()
         .map_err(|e| format!("GitHub API error: {e}"))?
         .json()
         .await
         .map_err(|e| format!("Invalid GitHub releases JSON: {e}"))?;
 
+    let has_token = token.is_some();
     for rel in releases {
         if rel.draft || (!include_prerelease && rel.prerelease) {
             continue;
@@ -103,11 +159,13 @@ pub async fn check_latest_release(
                 .assets
                 .iter()
                 .find(|a| a.name == sha_name)
-                .map(|a| a.browser_download_url.clone());
+                .map(|a| select_asset_download_url(&a.url, &a.browser_download_url, has_token));
+            let download_url =
+                select_asset_download_url(&asset.url, &asset.browser_download_url, has_token);
             return Ok(ReleaseInfo {
                 tag: rel.tag_name,
                 asset_name: asset.name.clone(),
-                download_url: asset.browser_download_url.clone(),
+                download_url,
                 sha256_url: sha_url,
                 published_at: rel.published_at,
             });
@@ -118,14 +176,34 @@ pub async fn check_latest_release(
     ))
 }
 
+fn attach_asset_headers(
+    mut req: reqwest::RequestBuilder,
+    url: &str,
+    token: Option<&str>,
+) -> reqwest::RequestBuilder {
+    if let Some(tok) = token {
+        req = req.bearer_auth(tok);
+        if url.contains("api.github.com") {
+            req = req
+                .header("Accept", "application/octet-stream")
+                .header("X-GitHub-Api-Version", "2022-11-28");
+        }
+    }
+    req
+}
+
 pub async fn download_and_install_release(
     release: &ReleaseInfo,
     target_path: Option<&Path>,
+    github_token: Option<&str>,
 ) -> Result<SyncResult, String> {
     let sha_url = release
         .sha256_url
         .as_deref()
-        .ok_or_else(|| "Refusing to install agent release without published .sha256 checksum".to_string())?;
+        .ok_or_else(|| {
+            "Refusing to install agent release without published .sha256 checksum".to_string()
+        })?;
+    let token = resolve_github_token(github_token);
 
     let client = reqwest::Client::builder()
         .user_agent("xgpu-desktop/0.1.0")
@@ -133,8 +211,7 @@ pub async fn download_and_install_release(
         .build()
         .map_err(|e| format!("HTTP client init failed: {e}"))?;
 
-    let sha_text = client
-        .get(sha_url)
+    let sha_text = attach_asset_headers(client.get(sha_url), sha_url, token.as_deref())
         .send()
         .await
         .map_err(|e| format!("Download .sha256 failed: {e}"))?
@@ -145,16 +222,19 @@ pub async fn download_and_install_release(
         .map_err(|e| format!("Read .sha256 failed: {e}"))?;
     let expected = parse_sha256_file(&sha_text)?;
 
-    let bytes = client
-        .get(&release.download_url)
-        .send()
-        .await
-        .map_err(|e| format!("Download binary failed: {e}"))?
-        .error_for_status()
-        .map_err(|e| format!("Binary HTTP error: {e}"))?
-        .bytes()
-        .await
-        .map_err(|e| format!("Read binary failed: {e}"))?;
+    let bytes = attach_asset_headers(
+        client.get(&release.download_url),
+        &release.download_url,
+        token.as_deref(),
+    )
+    .send()
+    .await
+    .map_err(|e| format!("Download binary failed: {e}"))?
+    .error_for_status()
+    .map_err(|e| format!("Binary HTTP error: {e}"))?
+    .bytes()
+    .await
+    .map_err(|e| format!("Read binary failed: {e}"))?;
 
     let verified_hex = verify_sha256(&bytes, &expected)?;
 
@@ -205,6 +285,14 @@ mod tests {
             expected_asset_name("linux", "aarch64").unwrap(),
             "xgpu-agent-linux-arm64"
         );
+    }
+
+    #[test]
+    fn prefers_api_asset_url_when_authenticated_for_private_repos() {
+        let api = "https://api.github.com/repos/TBS093A/render-app-scripts/releases/assets/123";
+        let browser = "https://github.com/TBS093A/render-app-scripts/releases/download/agent-v0.1.0/xgpu-agent-windows-amd64.exe";
+        assert_eq!(select_asset_download_url(api, browser, true), api);
+        assert_eq!(select_asset_download_url(api, browser, false), browser);
     }
 
     #[test]

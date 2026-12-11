@@ -379,6 +379,10 @@ export default function App() {
                 <code>{config?.releaseRepo}</code>
               </div>
               <div className="kv-row">
+                <span>Autoryzacja GitHub (dla prywatnego repo)</span>
+                <code>{config?.githubToken ? 'Token PAT skonfigurowany' : 'Brak (tylko publiczne repo lub env GITHUB_TOKEN)'}</code>
+              </div>
+              <div className="kv-row">
                 <span>Zainstalowana wersja</span>
                 <code>{preflight?.agentVersion || 'niezainstalowana'}</code>
               </div>
@@ -442,6 +446,25 @@ export default function App() {
                     value={config.serverToken}
                     onChange={(e) => setConfig({ ...config, serverToken: e.target.value })}
                     placeholder="xgpu_srv_..."
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="releaseRepo">Repozytorium wydań agenta (owner/repo)</label>
+                  <input
+                    id="releaseRepo"
+                    value={config.releaseRepo || 'TBS093A/render-app-scripts'}
+                    onChange={(e) => setConfig({ ...config, releaseRepo: e.target.value })}
+                    placeholder="TBS093A/render-app-scripts"
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="githubToken">GitHub Token (PAT — dla prywatnego repozytorium)</label>
+                  <input
+                    id="githubToken"
+                    type="password"
+                    value={config.githubToken || ''}
+                    onChange={(e) => setConfig({ ...config, githubToken: e.target.value })}
+                    placeholder="github_pat_... (Contents: Read)"
                   />
                 </div>
                 <div className="field">
