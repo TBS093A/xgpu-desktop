@@ -99,11 +99,11 @@
     @include button-base;
 
     @if $kind == primary {
-        background: $xg-green;
-        border-color: color.adjust($xg-green, $lightness: 8%);
+        background: $xg-accent;
+        border-color: $xg-accent-hover;
         color: #fff;
         &:hover:not(:disabled) {
-            background: $xg-green-hover;
+            background: $xg-accent-hover;
         }
     } @else if $kind == secondary {
         background: rgba(255, 255, 255, 0.06);
@@ -172,8 +172,8 @@
     &:focus,
     &:focus-visible {
         outline: none;
-        border-color: $xg-green-bright;
-        box-shadow: 0 0 0 3px rgba($xg-green-bright, 0.25);
+        border-color: $xg-accent-bright;
+        box-shadow: 0 0 0 3px rgba($xg-accent-rgb, 0.25);
     }
 
     &:disabled {
@@ -220,7 +220,7 @@
     box-shadow: $xg-shadow-sm;
 
     @if $accent {
-        border-top: 2px solid $xg-green;
+        border-top: 2px solid $xg-accent-bright;
     }
 }
 
