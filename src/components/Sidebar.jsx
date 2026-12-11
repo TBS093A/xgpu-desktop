@@ -5,6 +5,7 @@ import { AgentStateBadge, Cube } from './ui';
 // The tab id is also its icon name.
 export const TABS = [
   { id: 'dashboard', label: 'Dashboard & GPU' },
+  { id: 'work', label: 'Zadania węzła' },
   { id: 'preflight', label: 'Środowisko natywne' },
   { id: 'sync', label: 'Aktualizacje & Sync' },
   { id: 'config', label: 'Konfiguracja' },
