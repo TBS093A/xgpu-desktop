@@ -1,7 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import { PageHeader } from '../components/ui';
 
-const STREAM_CLASS = { stderr: 'xg-terminal__stderr', system: 'xg-terminal__system' };
+const LEVEL_CLASS = { DEBUG: 'dt-log--debug', INFO: 'dt-log--info', WARN: 'dt-log--warn', ERROR: 'dt-log--error' };
+const LEVEL = /\blevel=(DEBUG|INFO|WARN|ERROR)\b/;
+
+/** The desktop's own lines stay green; agent lines take the colour of their slog level. */
+export function lineClass(entry) {
+  if (entry.stream === 'system') return 'xg-terminal__system';
+  const level = LEVEL.exec(entry.line);
+  if (level) return LEVEL_CLASS[level[1]];
+  return entry.stream === 'stderr' ? 'dt-log--error' : 'dt-log--info';
+}
 
 export default function LogsTab({ desktop }) {
   const { logs, actions } = desktop;
@@ -41,7 +50,7 @@ export default function LogsTab({ desktop }) {
           visible.map((l, idx) => (
             <div key={`${l.timestamp}-${idx}`} className="xg-terminal__line">
               <span className="xg-terminal__ts">{l.timestamp.slice(11, 19)}</span>
-              <span className={STREAM_CLASS[l.stream] || ''}>{l.line}</span>
+              <span className={lineClass(l)}>{l.line}</span>
             </div>
           ))
         )}

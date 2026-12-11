@@ -32,6 +32,7 @@ export const desktopApi = {
   clearAgentLogs: () => callCommand('clear_agent_logs'),
   startAgent: () => callCommand('start_agent'),
   stopAgent: () => callCommand('stop_agent'),
+  getNodeWork: () => callCommand('get_node_work'),
   checkAgentRelease: () => callCommand('check_agent_release'),
   syncAgentRelease: () => callCommand('sync_agent_release'),
   checkDesktopUpdate: () => callCommand('check_desktop_update'),
@@ -102,6 +103,9 @@ function previewFallback(name, args) {
       return Promise.resolve([]);
     case 'clear_agent_logs':
       return Promise.resolve();
+    case 'get_node_work':
+      // the backend's GET /agent/v1/work body, passed through as-is (snake_case)
+      return Promise.resolve({ server_id: null, tasks_limit: 1, active: [], queue: [] });
     default:
       return Promise.reject(new Error('Uruchom w powłoce Tauri Desktop, aby wykonać operację systemową.'));
   }

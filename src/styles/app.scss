@@ -109,6 +109,40 @@ body {
     width: 220px;
 }
 
+// Agent log lines coloured by their slog level; the desktop's own (system) lines stay green.
+.dt-log {
+    &--debug {
+        color: #5c6563;
+    }
+
+    &--info {
+        color: #8a9290;
+    }
+
+    &--warn {
+        color: #c49a1c;
+    }
+
+    &--error {
+        color: #c93a40;
+    }
+}
+
+.dt-muted {
+    color: $xg-text-subtle;
+}
+
+.dt-work-progress {
+    display: flex;
+    align-items: center;
+    gap: $xg-space-2;
+    min-width: 140px;
+
+    .xg-meter {
+        flex: 1;
+    }
+}
+
 .dt-grid-2 {
     grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
 }

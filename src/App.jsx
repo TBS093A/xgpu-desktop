@@ -8,9 +8,11 @@ import DashboardTab from './tabs/DashboardTab';
 import LogsTab from './tabs/LogsTab';
 import PreflightTab from './tabs/PreflightTab';
 import SyncTab from './tabs/SyncTab';
+import WorkTab from './tabs/WorkTab';
 
 const VIEWS = {
   dashboard: DashboardTab,
+  work: WorkTab,
   preflight: PreflightTab,
   sync: SyncTab,
   config: ConfigTab,

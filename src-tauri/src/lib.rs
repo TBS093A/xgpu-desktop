@@ -2,6 +2,7 @@
 
 pub mod config_store;
 pub mod domain;
+pub mod node_work;
 pub mod preflight;
 pub mod process_manager;
 pub mod release_sync;
@@ -84,6 +85,11 @@ async fn stop_agent(
     let status = state.manager.stop().await?;
     let _ = app.emit("agent://status", &status);
     Ok(status)
+}
+
+#[tauri::command]
+async fn get_node_work() -> Result<serde_json::Value, String> {
+    node_work::fetch_node_work(&load_config_from(&config_file_path())).await
 }
 
 #[tauri::command]
@@ -205,6 +211,7 @@ pub fn run() {
             clear_agent_logs,
             start_agent,
             stop_agent,
+            get_node_work,
             check_agent_release,
             sync_agent_release,
             check_desktop_update,
