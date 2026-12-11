@@ -44,6 +44,39 @@ pub const DEFAULT_AGENT_REPO: &str = "TBS093A/xgpu-agent";
 pub const LEGACY_AGENT_REPO: &str = "TBS093A/render-app-scripts";
 pub const DESKTOP_RELEASE_REPO: &str = "TBS093A/xgpu-desktop";
 
+/// Python AI workloads a node with Python can take. The backend places a task only on a node that
+/// lists the task's workload name among its capabilities.
+pub const PYTHON_AI_CAPABILITIES: &[&str] = &[
+    "batch-inference",
+    "inference-server",
+    "image-generation",
+    "lora-finetune",
+];
+/// Capability older builds offered by default; no backend workload has this name.
+pub const LEGACY_AI_CAPABILITY: &str = "ai-inference";
+
+/// Replaces the legacy `ai-inference` with the Python AI workloads it stood for and drops
+/// duplicates, keeping the order.
+pub fn normalize_capabilities(capabilities: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for capability in capabilities {
+        let expanded: Vec<String> = if capability.trim() == LEGACY_AI_CAPABILITY {
+            PYTHON_AI_CAPABILITIES
+                .iter()
+                .map(|c| c.to_string())
+                .collect()
+        } else {
+            vec![capability.trim().to_string()]
+        };
+        for name in expanded {
+            if !name.is_empty() && !out.contains(&name) {
+                out.push(name);
+            }
+        }
+    }
+    out
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentConfig {
@@ -77,7 +110,8 @@ impl Default for AgentConfig {
             capabilities: vec![
                 "blender-render".to_string(),
                 "video-encode".to_string(),
-                "ai-inference".to_string(),
+                "batch-inference".to_string(),
+                "inference-server".to_string(),
             ],
             site: "local-desktop".to_string(),
             work_dir: default_work,
