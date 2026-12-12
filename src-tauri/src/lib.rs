@@ -93,6 +93,11 @@ async fn get_node_work() -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
+async fn get_node_attempt(attempt_id: i64) -> Result<serde_json::Value, String> {
+    node_work::fetch_node_attempt(&load_config_from(&config_file_path()), attempt_id).await
+}
+
+#[tauri::command]
 async fn check_agent_release() -> Result<ReleaseInfo, String> {
     let cfg = load_config_from(&config_file_path());
     release_sync::check_latest_release(&cfg.release_repo, cfg.include_prerelease).await
@@ -212,6 +217,7 @@ pub fn run() {
             start_agent,
             stop_agent,
             get_node_work,
+            get_node_attempt,
             check_agent_release,
             sync_agent_release,
             check_desktop_update,

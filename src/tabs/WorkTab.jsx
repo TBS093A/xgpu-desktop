@@ -1,12 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Badge, Card, Meter, PageHeader } from '../components/ui';
 import { desktopApi } from '../services/tauriBridge';
+import AttemptDetail, { STATUS_TONES, shortId } from './AttemptDetail';
 
 const REFRESH_MS = 5000;
-
-const STATUS_TONES = { RUNNING: 'success', ASSIGNED: 'warning', CHECKPOINT_REQUESTED: 'warning' };
-
-const shortId = (id) => (id ? String(id).slice(0, 8) : '—');
+const REVEAL_MS = 360; // a little over $dt-reveal-duration in app.scss
 
 /** "3 min temu" from an ISO timestamp the backend sends in UTC without a zone. */
 function ago(iso) {
@@ -18,10 +16,10 @@ function ago(iso) {
   return `${Math.round(seconds / 86400)} d temu`;
 }
 
-function ActiveTable({ active }) {
+function ActiveTable({ active, selected, onSelect }) {
   if (active.length === 0) return <p className="dt-muted">Węzeł nie wykonuje teraz żadnego zadania.</p>;
   return (
-    <table className="xg-table">
+    <table className="xg-table dt-work-active">
       <thead>
         <tr>
           <th>Job</th>
@@ -36,8 +34,24 @@ function ActiveTable({ active }) {
           const pct = Math.round((w.progress || 0) * 100);
           const gpus = (w.allocated_gpu_uuids || []).length;
           return (
-            <tr key={w.attempt_id}>
+            <tr
+              key={w.attempt_id}
+              className={selected === w.attempt_id ? 'is-selected' : ''}
+              tabIndex={0}
+              aria-expanded={selected === w.attempt_id}
+              title="Pokaż zużycie i logi tego zadania"
+              onClick={() => onSelect(w.attempt_id)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onSelect(w.attempt_id);
+                }
+              }}
+            >
               <td>
+                <span className="dt-work-chevron" aria-hidden="true">
+                  ›
+                </span>
                 <code>{shortId(w.job_id)}</code> · task #{w.task_index} · próba {w.attempt_id}
               </td>
               <td>{w.workload_type}</td>
@@ -92,10 +106,38 @@ function QueueTable({ queue }) {
   );
 }
 
-export default function WorkTab() {
+/** Slides the detail panel out from under the running table, pushing the queue down; it stays
+ * mounted while it closes, so it slides back in instead of vanishing. */
+function Reveal({ open, onClosed, children }) {
+  useEffect(() => {
+    if (open) return undefined;
+    const timer = setTimeout(onClosed, REVEAL_MS); // unmount (and stop polling) once it slid back
+    return () => clearTimeout(timer);
+  }, [open, onClosed]);
+  return (
+    <div className={`dt-reveal${open ? ' is-open' : ''}`}>
+      <div className="dt-reveal__inner">{children}</div>
+    </div>
+  );
+}
+
+export default function WorkTab({ desktop }) {
   const [work, setWork] = useState(null);
   const [error, setError] = useState(null);
   const [updatedAt, setUpdatedAt] = useState(null);
+  const [openId, setOpenId] = useState(null); // the attempt whose panel is open
+  const [shownId, setShownId] = useState(null); // the one rendered (kept while the panel closes)
+
+  const clearShown = useCallback(() => setShownId(null), []);
+
+  const select = (attemptId) => {
+    if (openId === attemptId) {
+      setOpenId(null);
+      return;
+    }
+    setOpenId(attemptId);
+    setShownId(attemptId);
+  };
 
   const load = useCallback(async () => {
     try {
@@ -137,8 +179,19 @@ export default function WorkTab() {
       {error && <Alert tone="danger">{error}</Alert>}
 
       <Card accent title={`W trakcie (${active.length}${work?.tasks_limit ? ` / ${work.tasks_limit} slotów` : ''})`}>
-        <ActiveTable active={active} />
+        <ActiveTable active={active} selected={openId} onSelect={select} />
       </Card>
+
+      <Reveal open={openId !== null} onClosed={clearShown}>
+        {shownId !== null && (
+          <AttemptDetail
+            attemptId={shownId}
+            workload={active.find((w) => w.attempt_id === shownId)}
+            logs={desktop?.logs || []}
+            onClose={() => setOpenId(null)}
+          />
+        )}
+      </Reveal>
 
       <Card title={`Kolejka dla tego węzła (${queue.length})`}>
         <QueueTable queue={queue} />
