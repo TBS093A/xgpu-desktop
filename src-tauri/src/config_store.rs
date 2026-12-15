@@ -33,7 +33,10 @@ pub fn load_config_from(path: &Path) -> AgentConfig {
         Err(_) => AgentConfig::default(),
     };
     if cfg.release_repo.trim().is_empty()
-        || cfg.release_repo.trim().eq_ignore_ascii_case(LEGACY_AGENT_REPO)
+        || cfg
+            .release_repo
+            .trim()
+            .eq_ignore_ascii_case(LEGACY_AGENT_REPO)
     {
         cfg.release_repo = DEFAULT_AGENT_REPO.to_string();
     }
@@ -140,7 +143,10 @@ mod tests {
             ]
         );
         assert_eq!(
-            loaded.to_agent_env().get("XGPU_CAPABILITIES").map(String::as_str),
+            loaded
+                .to_agent_env()
+                .get("XGPU_CAPABILITIES")
+                .map(String::as_str),
             Some("blender-render,batch-inference,inference-server,image-generation,lora-finetune")
         );
         assert!(!AgentConfig::default()

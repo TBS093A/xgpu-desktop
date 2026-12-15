@@ -228,9 +228,10 @@ pub async fn run_preflight(cfg: &AgentConfig) -> PreflightReport {
         .build()
     {
         Ok(client) => match client.get(&health_url).send().await {
-            Ok(resp) if resp.status().is_success() => {
-                (true, format!("HTTP {} ({})", resp.status().as_u16(), health_url))
-            }
+            Ok(resp) if resp.status().is_success() => (
+                true,
+                format!("HTTP {} ({})", resp.status().as_u16(), health_url),
+            ),
             Ok(resp) => (
                 false,
                 format!("HTTP {} from {}", resp.status().as_u16(), health_url),

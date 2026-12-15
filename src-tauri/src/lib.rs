@@ -64,7 +64,10 @@ async fn start_agent(
     start_managed_agent(&app, &state).await
 }
 
-async fn start_managed_agent(app: &AppHandle, state: &AppState) -> Result<AgentStatusSnapshot, String> {
+async fn start_managed_agent(
+    app: &AppHandle,
+    state: &AppState,
+) -> Result<AgentStatusSnapshot, String> {
     let cfg = load_config_from(&config_file_path());
     let log_app = app.clone();
     let status = state
