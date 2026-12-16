@@ -13,7 +13,7 @@ use domain::{
     AgentConfig, AgentStatusSnapshot, GpuSample, LogEntry, PreflightReport, ReleaseInfo, SyncResult,
 };
 use process_manager::AgentProcessManager;
-use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri::{AppHandle, Emitter, State, WindowEvent};
 
 struct AppState {
     manager: AgentProcessManager,

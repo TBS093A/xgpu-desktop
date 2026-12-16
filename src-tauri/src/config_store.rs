@@ -73,10 +73,12 @@ mod tests {
     fn roundtrip_config_and_env_generation() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.json");
-        let mut cfg = AgentConfig::default();
-        cfg.backend_url = "https://api.xgpu.local".into();
-        cfg.server_token = "tok-secret-123".into();
-        cfg.runner_mode = RunnerMode::Native;
+        let mut cfg = AgentConfig {
+            backend_url: "https://api.xgpu.local".into(),
+            server_token: "tok-secret-123".into(),
+            runner_mode: RunnerMode::Native,
+            ..AgentConfig::default()
+        };
         cfg.native_tools
             .insert("blender".into(), "/usr/bin/blender".into());
 
@@ -123,12 +125,14 @@ mod tests {
     fn replaces_the_legacy_ai_inference_capability_with_real_workloads() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.json");
-        let mut cfg = AgentConfig::default();
-        cfg.capabilities = vec![
-            "blender-render".into(),
-            "ai-inference".into(),
-            "lora-finetune".into(),
-        ];
+        let cfg = AgentConfig {
+            capabilities: vec![
+                "blender-render".into(),
+                "ai-inference".into(),
+                "lora-finetune".into(),
+            ],
+            ..AgentConfig::default()
+        };
         save_config_to(&path, &cfg).unwrap();
 
         let loaded = load_config_from(&path);

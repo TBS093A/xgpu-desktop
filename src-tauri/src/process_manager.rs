@@ -276,8 +276,10 @@ mod tests {
             guard.state = AgentLifecycleState::Running;
             guard.pid = Some(4242);
         }
-        let mut cfg = AgentConfig::default();
-        cfg.server_token = "tok-test".into();
+        let cfg = AgentConfig {
+            server_token: "tok-test".into(),
+            ..AgentConfig::default()
+        };
 
         let snap = tokio::time::timeout(std::time::Duration::from_secs(2), mgr.start(&cfg, |_| {}))
             .await

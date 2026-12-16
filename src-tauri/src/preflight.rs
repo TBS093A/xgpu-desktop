@@ -3,7 +3,7 @@
 use crate::config_store::managed_agent_binary_path;
 use crate::domain::{AgentConfig, GpuSample, PreflightReport, ToolCheck};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[cfg(target_os = "windows")]
@@ -136,7 +136,7 @@ fn probe_tool(
     }
 }
 
-pub fn probe_agent_version(path: &PathBuf) -> Option<String> {
+pub fn probe_agent_version(path: &Path) -> Option<String> {
     if !path.is_file() {
         return None;
     }
