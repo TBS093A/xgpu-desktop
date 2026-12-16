@@ -35,7 +35,7 @@ npm install
 npm run tauri dev                     # app with hot reload
 npm run build                         # the Vite build CI runs
 node --test scripts/version.test.mjs
-cd src-tauri && cargo fmt --check && cargo test
+cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 npm run sync:design                   # pull the design system from ../xgpu-frontend
 ```
 
@@ -47,6 +47,7 @@ On Linux, the Tauri build needs the WebKitGTK 4.1 development packages (see
 - Branch from `develop` (`feat/…`, `fix/…`, `chore/…`). PRs target `develop`, and commits follow
   Conventional Commits, which drive the release version (`scripts/version.mjs`).
 - `pre-merge` is the gate. It runs CI policy, gitleaks, Trivy fs, the Vite build and version tests,
-  then on Windows and Linux: rustfmt, `cargo test` and the Tauri bundle.
+  then on Windows and Linux: rustfmt, `cargo test`, clippy with `-D warnings` (fix the lint, or
+  `#[allow]` it at the item with a comment saying why) and the Tauri bundle.
 - The PR description says what changed and why it was done this way. `/review` runs the
   `reviewer` subagent on the diff.

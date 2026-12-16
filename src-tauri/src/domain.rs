@@ -5,18 +5,13 @@ use std::collections::BTreeMap;
 
 /// Execution mode for `xgpu-agent`: Native runs directly on Windows/Linux without Docker;
 /// Docker targets VPS / Kubernetes container workflows; Auto picks Docker when present else Native.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RunnerMode {
+    #[default]
     Native,
     Docker,
     Auto,
-}
-
-impl Default for RunnerMode {
-    fn default() -> Self {
-        Self::Native
-    }
 }
 
 impl RunnerMode {
