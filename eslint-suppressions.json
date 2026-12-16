@@ -1,0 +1,17 @@
+{
+  "src/components/Sidebar.jsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/components/UpdateBanner.jsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/tabs/DashboardTab.jsx": {
+    "complexity": {
+      "count": 1
+    }
+  }
+}

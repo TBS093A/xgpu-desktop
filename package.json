@@ -10,7 +10,9 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "sync:design": "node scripts/sync-design.mjs",
-    "check:design": "node scripts/sync-design.mjs --check"
+    "check:design": "node scripts/sync-design.mjs --check",
+    "lint": "npx --yes eslint@10.17.0 . --quiet",
+    "lint:prune": "npx --yes eslint@10.17.0 . --quiet --prune-suppressions"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.1",
