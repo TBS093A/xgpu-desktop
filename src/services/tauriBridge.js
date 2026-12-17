@@ -33,6 +33,7 @@ export const desktopApi = {
   startAgent: () => callCommand('start_agent'),
   stopAgent: () => callCommand('stop_agent'),
   getNodeWork: () => callCommand('get_node_work'),
+  getNodeAttempt: (attemptId) => callCommand('get_node_attempt', { attemptId }),
   checkAgentRelease: () => callCommand('check_agent_release'),
   syncAgentRelease: () => callCommand('sync_agent_release'),
   checkDesktopUpdate: () => callCommand('check_desktop_update'),
@@ -106,6 +107,8 @@ function previewFallback(name, args) {
     case 'get_node_work':
       // the backend's GET /agent/v1/work body, passed through as-is (snake_case)
       return Promise.resolve({ server_id: null, tasks_limit: 1, active: [], queue: [] });
+    case 'get_node_attempt':
+      return Promise.reject(new Error('Szczegóły próby są dostępne tylko w aplikacji desktopowej.'));
     default:
       return Promise.reject(new Error('Uruchom w powłoce Tauri Desktop, aby wykonać operację systemową.'));
   }
