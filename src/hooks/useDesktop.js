@@ -145,6 +145,19 @@ export function useDesktop() {
       await reloadPreflight();
       return `Zainstalowano xgpu-agent ${res.tag} (SHA-256 zweryfikowany: ${res.sha256.slice(0, 16)}…).`;
     }),
+    bootstrapDeps: run(async () => {
+      const msg = await desktopApi.bootstrapAgentDeps();
+      await reloadPreflight();
+      return msg;
+    }),
+    applyRecommendedCapabilities: run(async () => {
+      const recommended = preflight?.recommendedCapabilities || [];
+      if (!config || recommended.length === 0) return null;
+      const saved = await desktopApi.saveConfig({ ...config, capabilities: recommended });
+      setConfig(saved);
+      await reloadPreflight();
+      return `Zapisano rekomendowane capabilities (${recommended.length}).`;
+    }),
     checkDesktopUpdate: run(async () => {
       const info = await desktopApi.checkDesktopUpdate();
       setDesktopUpdate(info);

@@ -128,6 +128,77 @@ async fn sync_agent_release(
 }
 
 #[tauri::command]
+async fn bootstrap_agent_deps(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let cfg = load_config_from(&config_file_path());
+    let bin = config_store::managed_agent_binary_path();
+    if !bin.is_file() {
+        return Err(format!(
+            "Agent binary not found at {}. Najpierw pobierz xgpu-agent w zakładce Sync.",
+            bin.display()
+        ));
+    }
+    let mode = cfg.runner_mode.as_env_value().to_string();
+    let work_dir = cfg.work_dir.trim().to_string();
+    state.manager.push_log(
+        "system",
+        format!("Running xgpu-agent bootstrap (runner={mode})..."),
+    );
+
+    let mut cmd = tokio::process::Command::new(&bin);
+    cmd.args(["bootstrap", "--runner", &mode]);
+    if !work_dir.is_empty() {
+        cmd.args(["--work-dir", &work_dir]);
+    }
+    if !cfg.gpus.trim().is_empty() {
+        cmd.args(["--gpus", cfg.gpus.trim()]);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        cmd.creation_flags(0x0800_0000);
+    }
+
+    let output = cmd
+        .output()
+        .await
+        .map_err(|e| format!("Nie udało się uruchomić xgpu-agent bootstrap: {e}"))?;
+
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let entry = LogEntry {
+            timestamp: chrono::Utc::now().to_rfc3339(),
+            stream: "stdout".into(),
+            line: line.to_string(),
+        };
+        state.manager.push_log("stdout", line.to_string());
+        let _ = app.emit("agent://log", entry);
+    }
+    for line in String::from_utf8_lossy(&output.stderr).lines() {
+        let entry = LogEntry {
+            timestamp: chrono::Utc::now().to_rfc3339(),
+            stream: "stderr".into(),
+            line: line.to_string(),
+        };
+        state.manager.push_log("stderr", line.to_string());
+        let _ = app.emit("agent://log", entry);
+    }
+
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if detail.is_empty() {
+            format!(
+                "xgpu-agent bootstrap zakończył się kodem {:?}",
+                output.status.code()
+            )
+        } else {
+            detail
+        });
+    }
+    Ok(format!("Zależności procesów gotowe (tryb: {mode})."))
+}
+
+#[tauri::command]
 async fn check_desktop_update() -> Result<domain::DesktopUpdateInfo, String> {
     let cfg = load_config_from(&config_file_path());
     release_sync::check_desktop_update(
@@ -223,6 +294,7 @@ pub fn run() {
             get_node_attempt,
             check_agent_release,
             sync_agent_release,
+            bootstrap_agent_deps,
             check_desktop_update,
             install_desktop_update,
         ])

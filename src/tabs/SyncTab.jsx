@@ -111,6 +111,14 @@ export default function SyncTab({ desktop }) {
             <button type="button" className="xg-btn" disabled={locked} onClick={actions.syncRelease}>
               Pobierz i zweryfikuj SHA-256
             </button>
+            <button
+              type="button"
+              className="xg-btn xg-btn--secondary"
+              disabled={locked || !preflight?.agentBinaryInstalled}
+              onClick={actions.bootstrapDeps}
+            >
+              Zainstaluj zależności procesów
+            </button>
           </div>
         </Card>
       </div>

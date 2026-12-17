@@ -210,7 +210,10 @@ pub async fn run_preflight(cfg: &AgentConfig) -> PreflightReport {
             continue;
         }
         match t.name.as_str() {
-            "blender" => recommended.push("blender-render".to_string()),
+            "blender" => {
+                recommended.push("blender-render".to_string());
+                recommended.push("blender-synthetic".to_string());
+            }
             "ffmpeg" => recommended.push("video-encode".to_string()),
             _ => {}
         }
