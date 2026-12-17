@@ -73,6 +73,9 @@ export default function ConfigTab({ desktop }) {
           <Field id="site" label="Site / Lokalizacja">
             <input className="xg-input" {...bind('site')} />
           </Field>
+          <Field id="address" label="Adres LAN / overlay dla multi-node DDP (XGPU_ADDRESS)">
+            <input className="xg-input" placeholder="opcjonalny, np. 192.168.1.50 lub 10.8.0.2" {...bind('address')} />
+          </Field>
           <Field id="workDir" label="Katalog roboczy (XGPU_WORK_DIR)">
             <input className="xg-input" {...bind('workDir')} />
           </Field>

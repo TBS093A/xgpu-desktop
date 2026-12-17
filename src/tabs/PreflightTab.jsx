@@ -38,7 +38,19 @@ export default function PreflightTab({ desktop }) {
         ))}
       </div>
 
-      <Card title="Rekomendowane capabilities z tego hosta">
+      <Card
+        title="Rekomendowane capabilities z tego hosta"
+        actions={
+          <button
+            type="button"
+            className="xg-btn xg-btn--secondary"
+            disabled={busy || !(preflight?.recommendedCapabilities || []).length}
+            onClick={actions.applyRecommendedCapabilities}
+          >
+            Zastosuj rekomendowane
+          </button>
+        }
+      >
         <div>
           <Kv label="Capabilities" code>
             {capabilities || 'brak wykrytych narzędzi'}

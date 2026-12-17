@@ -143,7 +143,9 @@ mod tests {
                 "batch-inference",
                 "inference-server",
                 "image-generation",
-                "lora-finetune"
+                "lora-finetune",
+                "pytorch-ddp",
+                "diloco",
             ]
         );
         assert_eq!(
@@ -151,7 +153,7 @@ mod tests {
                 .to_agent_env()
                 .get("XGPU_CAPABILITIES")
                 .map(String::as_str),
-            Some("blender-render,batch-inference,inference-server,image-generation,lora-finetune")
+            Some("blender-render,batch-inference,inference-server,image-generation,lora-finetune,pytorch-ddp,diloco")
         );
         assert!(!AgentConfig::default()
             .capabilities

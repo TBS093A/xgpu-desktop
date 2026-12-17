@@ -39,13 +39,15 @@ pub const DEFAULT_AGENT_REPO: &str = "TBS093A/xgpu-agent";
 pub const LEGACY_AGENT_REPO: &str = "TBS093A/render-app-scripts";
 pub const DESKTOP_RELEASE_REPO: &str = "TBS093A/xgpu-desktop";
 
-/// Python AI workloads a node with Python can take. The backend places a task only on a node that
-/// lists the task's workload name among its capabilities.
+/// Python AI & distributed training workloads a node with managed Python (uv) can take.
+/// The backend places a task only on a node that lists the task's workload name among its capabilities.
 pub const PYTHON_AI_CAPABILITIES: &[&str] = &[
     "batch-inference",
     "inference-server",
     "image-generation",
     "lora-finetune",
+    "pytorch-ddp",
+    "diloco",
 ];
 /// Capability older builds offered by default; no backend workload has this name.
 pub const LEGACY_AI_CAPABILITY: &str = "ai-inference";
@@ -80,6 +82,8 @@ pub struct AgentConfig {
     pub runner_mode: RunnerMode,
     pub capabilities: Vec<String>,
     pub site: String,
+    #[serde(default)]
+    pub address: String,
     pub work_dir: String,
     pub gpus: String,
     pub release_repo: String,
@@ -104,11 +108,18 @@ impl Default for AgentConfig {
             runner_mode: RunnerMode::Native,
             capabilities: vec![
                 "blender-render".to_string(),
+                "blender-synthetic".to_string(),
                 "video-encode".to_string(),
+                "gltf-preview".to_string(),
                 "batch-inference".to_string(),
                 "inference-server".to_string(),
+                "image-generation".to_string(),
+                "lora-finetune".to_string(),
+                "pytorch-ddp".to_string(),
+                "diloco".to_string(),
             ],
             site: "local-desktop".to_string(),
+            address: String::new(),
             work_dir: default_work,
             gpus: "auto".to_string(),
             release_repo: DEFAULT_AGENT_REPO.to_string(),
@@ -141,6 +152,9 @@ impl AgentConfig {
         env.insert("XGPU_CAPABILITIES".into(), self.capabilities.join(","));
         if !self.site.trim().is_empty() {
             env.insert("XGPU_SITE".into(), self.site.trim().into());
+        }
+        if !self.address.trim().is_empty() {
+            env.insert("XGPU_ADDRESS".into(), self.address.trim().into());
         }
         if !self.work_dir.trim().is_empty() {
             env.insert("XGPU_WORK_DIR".into(), self.work_dir.trim().into());
