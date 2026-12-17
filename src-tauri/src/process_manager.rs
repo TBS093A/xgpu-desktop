@@ -95,7 +95,11 @@ impl AgentProcessManager {
         Self::snapshot_locked(&guard)
     }
 
-    pub async fn start<F>(&self, cfg: &AgentConfig, on_log: F) -> Result<AgentStatusSnapshot, String>
+    pub async fn start<F>(
+        &self,
+        cfg: &AgentConfig,
+        on_log: F,
+    ) -> Result<AgentStatusSnapshot, String>
     where
         F: Fn(LogEntry) + Send + Sync + 'static,
     {
@@ -272,16 +276,15 @@ mod tests {
             guard.state = AgentLifecycleState::Running;
             guard.pid = Some(4242);
         }
-        let mut cfg = AgentConfig::default();
-        cfg.server_token = "tok-test".into();
+        let cfg = AgentConfig {
+            server_token: "tok-test".into(),
+            ..AgentConfig::default()
+        };
 
-        let snap = tokio::time::timeout(
-            std::time::Duration::from_secs(2),
-            mgr.start(&cfg, |_| {}),
-        )
-        .await
-        .expect("start() must not deadlock when already Running")
-        .expect("start() should return existing Running snapshot");
+        let snap = tokio::time::timeout(std::time::Duration::from_secs(2), mgr.start(&cfg, |_| {}))
+            .await
+            .expect("start() must not deadlock when already Running")
+            .expect("start() should return existing Running snapshot");
 
         assert_eq!(snap.state, AgentLifecycleState::Running);
         assert_eq!(snap.pid, Some(4242));

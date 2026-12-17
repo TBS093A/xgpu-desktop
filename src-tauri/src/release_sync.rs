@@ -611,6 +611,9 @@ mod tests {
         assert_eq!(installed_release(&binary), None);
         fs::write(release_marker_path(&binary), "v0.6.0\n").unwrap();
         assert_eq!(installed_release(&binary).as_deref(), Some("v0.6.0"));
-        assert_eq!(release_marker_path(&binary), dir.path().join("xgpu-agent.release"));
+        assert_eq!(
+            release_marker_path(&binary),
+            dir.path().join("xgpu-agent.release")
+        );
     }
 }

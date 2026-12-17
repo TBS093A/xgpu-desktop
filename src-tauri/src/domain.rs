@@ -5,18 +5,13 @@ use std::collections::BTreeMap;
 
 /// Execution mode for `xgpu-agent`: Native runs directly on Windows/Linux without Docker;
 /// Docker targets VPS / Kubernetes container workflows; Auto picks Docker when present else Native.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RunnerMode {
+    #[default]
     Native,
     Docker,
     Auto,
-}
-
-impl Default for RunnerMode {
-    fn default() -> Self {
-        Self::Native
-    }
 }
 
 impl RunnerMode {
@@ -142,10 +137,7 @@ impl AgentConfig {
         let mut env = BTreeMap::new();
         env.insert("XGPU_BACKEND_URL".into(), self.backend_url.trim().into());
         env.insert("XGPU_SERVER_TOKEN".into(), self.server_token.trim().into());
-        env.insert(
-            "XGPU_RUNNER".into(),
-            self.runner_mode.as_env_value().into(),
-        );
+        env.insert("XGPU_RUNNER".into(), self.runner_mode.as_env_value().into());
         env.insert("XGPU_CAPABILITIES".into(), self.capabilities.join(","));
         if !self.site.trim().is_empty() {
             env.insert("XGPU_SITE".into(), self.site.trim().into());

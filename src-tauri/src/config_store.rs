@@ -33,7 +33,10 @@ pub fn load_config_from(path: &Path) -> AgentConfig {
         Err(_) => AgentConfig::default(),
     };
     if cfg.release_repo.trim().is_empty()
-        || cfg.release_repo.trim().eq_ignore_ascii_case(LEGACY_AGENT_REPO)
+        || cfg
+            .release_repo
+            .trim()
+            .eq_ignore_ascii_case(LEGACY_AGENT_REPO)
     {
         cfg.release_repo = DEFAULT_AGENT_REPO.to_string();
     }
@@ -70,10 +73,12 @@ mod tests {
     fn roundtrip_config_and_env_generation() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.json");
-        let mut cfg = AgentConfig::default();
-        cfg.backend_url = "https://api.xgpu.local".into();
-        cfg.server_token = "tok-secret-123".into();
-        cfg.runner_mode = RunnerMode::Native;
+        let mut cfg = AgentConfig {
+            backend_url: "https://api.xgpu.local".into(),
+            server_token: "tok-secret-123".into(),
+            runner_mode: RunnerMode::Native,
+            ..AgentConfig::default()
+        };
         cfg.native_tools
             .insert("blender".into(), "/usr/bin/blender".into());
 
@@ -120,12 +125,14 @@ mod tests {
     fn replaces_the_legacy_ai_inference_capability_with_real_workloads() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.json");
-        let mut cfg = AgentConfig::default();
-        cfg.capabilities = vec![
-            "blender-render".into(),
-            "ai-inference".into(),
-            "lora-finetune".into(),
-        ];
+        let cfg = AgentConfig {
+            capabilities: vec![
+                "blender-render".into(),
+                "ai-inference".into(),
+                "lora-finetune".into(),
+            ],
+            ..AgentConfig::default()
+        };
         save_config_to(&path, &cfg).unwrap();
 
         let loaded = load_config_from(&path);
@@ -140,7 +147,10 @@ mod tests {
             ]
         );
         assert_eq!(
-            loaded.to_agent_env().get("XGPU_CAPABILITIES").map(String::as_str),
+            loaded
+                .to_agent_env()
+                .get("XGPU_CAPABILITIES")
+                .map(String::as_str),
             Some("blender-render,batch-inference,inference-server,image-generation,lora-finetune")
         );
         assert!(!AgentConfig::default()
