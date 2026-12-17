@@ -157,7 +157,6 @@ async fn bootstrap_agent_deps(
     }
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
 
