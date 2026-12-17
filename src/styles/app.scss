@@ -132,6 +132,213 @@ body {
     color: $xg-text-subtle;
 }
 
+// Running work: a row opens its detail panel.
+.dt-work-active tbody tr {
+    cursor: pointer;
+    transition: background $xg-duration-fast $xg-ease;
+
+    &:hover {
+        background: $xg-surface-raised;
+    }
+
+    &:focus-visible {
+        outline: 2px solid $xg-green-bright;
+        outline-offset: -2px;
+    }
+
+    &.is-selected {
+        background: rgba($xg-green-bright, 0.08);
+        box-shadow: inset 3px 0 0 $xg-green-bright;
+    }
+}
+
+.dt-work-chevron {
+    display: inline-block;
+    width: 1em;
+    color: $xg-text-subtle;
+    transition: transform $xg-duration $xg-ease;
+
+    .is-selected & {
+        transform: rotate(90deg);
+        color: $xg-green-bright;
+    }
+}
+
+// The detail panel slides out from under the running table and pushes the queue down. Closed, it
+// takes no room: zero rows, and its share of the stack's gap is pulled back.
+$dt-reveal-duration: 340ms;
+
+.dt-reveal {
+    display: grid;
+    grid-template-rows: 0fr;
+    margin-top: -$xg-space-5;
+    transition:
+        grid-template-rows $dt-reveal-duration $xg-ease,
+        margin-top $dt-reveal-duration $xg-ease;
+
+    &__inner {
+        min-height: 0;
+        overflow: hidden;
+        opacity: 0;
+        transform: translateY(-16px);
+        transition:
+            opacity $dt-reveal-duration $xg-ease,
+            transform $dt-reveal-duration $xg-ease;
+    }
+
+    &.is-open {
+        grid-template-rows: 1fr;
+        margin-top: 0;
+
+        .dt-reveal__inner {
+            opacity: 1;
+            transform: none;
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        &,
+        &__inner {
+            transition: none;
+        }
+    }
+}
+
+.dt-attempt {
+    border-color: rgba($xg-green-bright, 0.35);
+
+    &__head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: $xg-space-3;
+    }
+
+    &__eyebrow {
+        font-size: $xg-text-xs;
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: $xg-green-bright;
+    }
+
+    &__title {
+        margin: $xg-space-1 0 0;
+        font-size: $xg-text-lg;
+    }
+
+    &__actions {
+        display: flex;
+        align-items: center;
+        gap: $xg-space-2;
+    }
+
+    &__logs {
+        display: flex;
+        flex-direction: column;
+        gap: $xg-space-2;
+    }
+}
+
+.dt-attempt-log {
+    height: 240px;
+}
+
+.dt-usage {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: $xg-space-3;
+
+    &__tile {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: $xg-space-3;
+        background: $xg-surface-sunken;
+        border: 1px solid $xg-border;
+        border-radius: $xg-radius-md;
+        min-width: 0;
+    }
+
+    &__label {
+        font-size: $xg-text-xs;
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: $xg-text-muted;
+    }
+
+    &__value {
+        font-size: $xg-text-xl;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+
+        small {
+            font-size: $xg-text-xs;
+            font-weight: 400;
+            color: $xg-text-muted;
+        }
+    }
+
+    &__note {
+        font-size: $xg-text-xs;
+        color: $xg-text-subtle;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    &__spark {
+        width: 100%;
+        height: 30px;
+        margin-top: $xg-space-1;
+
+        polyline {
+            fill: none;
+            stroke: $xg-green-bright;
+            stroke-width: 1.5;
+            vector-effect: non-scaling-stroke;
+            stroke-linejoin: round;
+        }
+
+        &--empty {
+            border-bottom: 1px dashed $xg-border;
+        }
+    }
+}
+
+.dt-segmented {
+    display: inline-flex;
+    align-self: flex-start;
+    padding: 2px;
+    background: $xg-surface-sunken;
+    border: 1px solid $xg-border;
+    border-radius: $xg-radius-md;
+
+    button {
+        padding: $xg-space-1 $xg-space-3;
+        font: inherit;
+        font-size: $xg-text-sm;
+        color: $xg-text-muted;
+        background: transparent;
+        border: 0;
+        border-radius: $xg-radius-sm;
+        cursor: pointer;
+        transition:
+            background $xg-duration-fast $xg-ease,
+            color $xg-duration-fast $xg-ease;
+
+        &:hover {
+            color: $xg-text;
+        }
+
+        &.is-active {
+            color: $xg-text;
+            background: $xg-surface-raised;
+        }
+    }
+}
+
 .dt-work-progress {
     display: flex;
     align-items: center;
