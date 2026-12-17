@@ -111,12 +111,12 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
-      - name: npm install, version tests & vite build
+      - name: npm install, version tests, ESLint & vite build
         run: |
           set -uo pipefail
           rc=0
-          node --test scripts/version.test.mjs && npm install && npm run build || rc=$?
-          python3 ci-gate.py result lint "$rc" "Vite React UI build + version script tests"
+          node --test scripts/version.test.mjs && npm run --silent lint && npm install && npm run build || rc=$?
+          python3 ci-gate.py result lint "$rc" "Vite React UI build + version script tests + ESLint size/complexity (baseline: eslint-suppressions.json)"
       # Advisory: src/styles/design is a copy of xgpu-frontend's design system (npm run sync:design).
       - name: design system drift vs xgpu-frontend@develop (advisory)
         continue-on-error: true
