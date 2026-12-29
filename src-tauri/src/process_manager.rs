@@ -1,16 +1,19 @@
-//! Background `xgpu-agent` child process supervisor with bounded ring-buffer logging & clean shutdown.
+//! Background `xgpu-agent` child process supervisor with bounded ring-buffer logging, clean
+//! shutdown, and automatic restart after verified remote self-upgrades (exit code 42).
 
 use crate::config_store::managed_agent_binary_path;
 use crate::domain::{AgentConfig, AgentLifecycleState, AgentStatusSnapshot, LogEntry, RunnerMode};
 use chrono::Utc;
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
+use tokio::sync::oneshot;
 
 const MAX_LOG_LINES: usize = 2000;
+const UPGRADE_RESTART_EXIT_CODE: i32 = 42;
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -23,7 +26,7 @@ struct SupervisorInner {
     last_error: Option<String>,
     binary_path: PathBuf,
     logs: VecDeque<LogEntry>,
-    child: Option<Child>,
+    stop_tx: Option<oneshot::Sender<oneshot::Sender<()>>>,
 }
 
 #[derive(Clone)]
@@ -48,7 +51,7 @@ impl AgentProcessManager {
                 last_error: None,
                 binary_path,
                 logs: VecDeque::with_capacity(MAX_LOG_LINES),
-                child: None,
+                stop_tx: None,
             })),
         }
     }
@@ -95,6 +98,59 @@ impl AgentProcessManager {
         Self::snapshot_locked(&guard)
     }
 
+    fn spawn_child(bin: &Path, cfg: &AgentConfig) -> Result<Child, String> {
+        let mut cmd = Command::new(bin);
+        cmd.envs(cfg.to_agent_env())
+            .env("XGPU_DESKTOP_SUPERVISED", "1")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+
+        #[cfg(target_os = "windows")]
+        {
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        cmd.spawn()
+            .map_err(|e| format!("Failed to spawn xgpu-agent: {e}"))
+    }
+
+    fn attach_pipes(&self, child: &mut Child, on_log: &Arc<dyn Fn(LogEntry) + Send + Sync>) {
+        if let Some(out) = child.stdout.take() {
+            let mgr = self.clone();
+            let cb = Arc::clone(on_log);
+            tokio::spawn(async move {
+                let mut reader = BufReader::new(out).lines();
+                while let Ok(Some(line)) = reader.next_line().await {
+                    let entry = LogEntry {
+                        timestamp: Utc::now().to_rfc3339(),
+                        stream: "stdout".into(),
+                        line: line.clone(),
+                    };
+                    mgr.push_log("stdout", line);
+                    cb(entry);
+                }
+            });
+        }
+
+        if let Some(err) = child.stderr.take() {
+            let mgr = self.clone();
+            let cb = Arc::clone(on_log);
+            tokio::spawn(async move {
+                let mut reader = BufReader::new(err).lines();
+                while let Ok(Some(line)) = reader.next_line().await {
+                    let entry = LogEntry {
+                        timestamp: Utc::now().to_rfc3339(),
+                        stream: "stderr".into(),
+                        line: line.clone(),
+                    };
+                    mgr.push_log("stderr", line);
+                    cb(entry);
+                }
+            });
+        }
+    }
+
     pub async fn start<F>(
         &self,
         cfg: &AgentConfig,
@@ -125,28 +181,19 @@ impl AgentProcessManager {
             ));
         }
 
+        // Clean up any leftover .old backup from a previous Windows self-upgrade.
+        let _ = std::fs::remove_file(format!("{}.old", bin.display()));
+
         // One agent per node: an agent left by an earlier desktop (one that was updated or
         // crashed) would keep the old binary running and locked, heartbeating as this node.
         stop_stray_agents(&bin);
 
-        let mut cmd = Command::new(&bin);
-        cmd.envs(cfg.to_agent_env())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-
-        #[cfg(target_os = "windows")]
-        {
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("Failed to spawn xgpu-agent: {e}"))?;
+        let mut child = Self::spawn_child(&bin, cfg)?;
         let pid = child.id();
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
+        let on_log_arc: Arc<dyn Fn(LogEntry) + Send + Sync> = Arc::new(on_log);
+        self.attach_pipes(&mut child, &on_log_arc);
 
+        let (stop_tx, mut stop_rx) = oneshot::channel::<oneshot::Sender<()>>();
         {
             let mut guard = self.inner.lock().unwrap();
             guard.state = AgentLifecycleState::Running;
@@ -154,10 +201,9 @@ impl AgentProcessManager {
             guard.pid = pid;
             guard.started_at = Some(Utc::now().to_rfc3339());
             guard.last_error = None;
-            guard.child = Some(child);
+            guard.stop_tx = Some(stop_tx);
         }
 
-        let on_log = Arc::new(on_log);
         self.push_log(
             "system",
             format!(
@@ -167,54 +213,80 @@ impl AgentProcessManager {
             ),
         );
 
-        if let Some(out) = stdout {
-            let mgr = self.clone();
-            let cb = Arc::clone(&on_log);
-            tokio::spawn(async move {
-                let mut reader = BufReader::new(out).lines();
-                while let Ok(Some(line)) = reader.next_line().await {
-                    let entry = LogEntry {
-                        timestamp: Utc::now().to_rfc3339(),
-                        stream: "stdout".into(),
-                        line: line.clone(),
-                    };
-                    mgr.push_log("stdout", line);
-                    cb(entry);
+        let mgr = self.clone();
+        let cfg_clone = cfg.clone();
+        let bin_clone = bin.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    stop_done = &mut stop_rx => {
+                        let _ = child.start_kill();
+                        let _ = child.wait().await;
+                        if let Ok(done_tx) = stop_done {
+                            let _ = done_tx.send(());
+                        }
+                        break;
+                    }
+                    exit_res = child.wait() => {
+                        let code = exit_res.ok().and_then(|s| s.code());
+                        if code == Some(UPGRADE_RESTART_EXIT_CODE) {
+                            mgr.push_log("system", "xgpu-agent self-upgraded — restarting automatically...".into());
+                            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                            let _ = std::fs::remove_file(format!("{}.old", bin_clone.display()));
+                            match Self::spawn_child(&bin_clone, &cfg_clone) {
+                                Ok(mut next_child) => {
+                                    let next_pid = next_child.id();
+                                    mgr.attach_pipes(&mut next_child, &on_log_arc);
+                                    if let Ok(mut guard) = mgr.inner.lock() {
+                                        guard.state = AgentLifecycleState::Running;
+                                        guard.pid = next_pid;
+                                        guard.started_at = Some(Utc::now().to_rfc3339());
+                                        guard.last_error = None;
+                                    }
+                                    mgr.push_log("system", format!("Restarted upgraded xgpu-agent (pid={next_pid:?})"));
+                                    child = next_child;
+                                    continue;
+                                }
+                                Err(err) => {
+                                    mgr.push_log("stderr", format!("Failed to restart upgraded xgpu-agent: {err}"));
+                                    if let Ok(mut guard) = mgr.inner.lock() {
+                                        guard.state = AgentLifecycleState::Stopped;
+                                        guard.pid = None;
+                                        guard.last_error = Some(err);
+                                        guard.stop_tx = None;
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                        mgr.push_log("system", format!("xgpu-agent exited (code={code:?})"));
+                        if let Ok(mut guard) = mgr.inner.lock() {
+                            guard.state = AgentLifecycleState::Stopped;
+                            guard.pid = None;
+                            guard.stop_tx = None;
+                        }
+                        break;
+                    }
                 }
-            });
-        }
-
-        if let Some(err) = stderr {
-            let mgr = self.clone();
-            let cb = Arc::clone(&on_log);
-            tokio::spawn(async move {
-                let mut reader = BufReader::new(err).lines();
-                while let Ok(Some(line)) = reader.next_line().await {
-                    let entry = LogEntry {
-                        timestamp: Utc::now().to_rfc3339(),
-                        stream: "stderr".into(),
-                        line: line.clone(),
-                    };
-                    mgr.push_log("stderr", line);
-                    cb(entry);
-                }
-            });
-        }
+            }
+        });
 
         Ok(self.status())
     }
 
     pub async fn stop(&self) -> Result<AgentStatusSnapshot, String> {
-        let child_opt = {
+        let stop_tx = {
             let mut guard = self.inner.lock().unwrap();
             guard.state = AgentLifecycleState::Draining;
-            guard.child.take()
+            guard.stop_tx.take()
         };
 
-        if let Some(mut child) = child_opt {
+        if let Some(tx) = stop_tx {
             self.push_log("system", "Stopping xgpu-agent process...".into());
-            let _ = child.start_kill();
-            let _ = child.wait().await;
+            let (done_tx, done_rx) = oneshot::channel();
+            if tx.send(done_tx).is_ok() {
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(10), done_rx).await;
+            }
         }
 
         {
@@ -237,7 +309,7 @@ impl AgentProcessManager {
 /// Ends every process of the managed agent binary that this desktop did not start (Windows:
 /// by image name; the managed child must be stopped first). Elsewhere a no-op: there the
 /// binary can be replaced while it runs and the desktop owns its child.
-pub fn stop_stray_agents(binary: &std::path::Path) {
+pub fn stop_stray_agents(binary: &Path) {
     #[cfg(target_os = "windows")]
     if let Some(image) = binary.file_name() {
         use std::os::windows::process::CommandExt;
