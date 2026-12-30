@@ -1,7 +1,9 @@
 //! Background `xgpu-agent` child process supervisor with bounded ring-buffer logging, clean
 //! shutdown, and automatic restart after verified remote self-upgrades (exit code 42).
 
-use crate::config_store::managed_agent_binary_path;
+use crate::config_store::{
+    config_file_path, desktop_update_request_path, load_config_from, managed_agent_binary_path,
+};
 use crate::domain::{AgentConfig, AgentLifecycleState, AgentStatusSnapshot, LogEntry, RunnerMode};
 use chrono::Utc;
 use std::collections::VecDeque;
@@ -14,6 +16,15 @@ use tokio::sync::oneshot;
 
 const MAX_LOG_LINES: usize = 2000;
 const UPGRADE_RESTART_EXIT_CODE: i32 = 42;
+const DESKTOP_UPGRADE_EXIT_CODE: i32 = 43;
+
+/// Callbacks invoked by `AgentProcessManager` for UI updates and remote upgrade handoffs.
+pub struct SupervisorCallbacks {
+    pub on_log: Arc<dyn Fn(LogEntry) + Send + Sync>,
+    pub on_status: Arc<dyn Fn(AgentStatusSnapshot) + Send + Sync>,
+    pub on_agent_upgraded: Arc<dyn Fn() + Send + Sync>,
+    pub on_desktop_upgrade: Arc<dyn Fn() + Send + Sync>,
+}
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -102,6 +113,11 @@ impl AgentProcessManager {
         let mut cmd = Command::new(bin);
         cmd.envs(cfg.to_agent_env())
             .env("XGPU_DESKTOP_SUPERVISED", "1")
+            .env("XGPU_DESKTOP_VERSION", env!("CARGO_PKG_VERSION"))
+            .env(
+                "XGPU_DESKTOP_UPDATE_REQUEST",
+                desktop_update_request_path().to_string_lossy().to_string(),
+            )
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
@@ -159,6 +175,23 @@ impl AgentProcessManager {
     where
         F: Fn(LogEntry) + Send + Sync + 'static,
     {
+        self.start_with_callbacks(
+            cfg,
+            SupervisorCallbacks {
+                on_log: Arc::new(on_log),
+                on_status: Arc::new(|_| {}),
+                on_agent_upgraded: Arc::new(|| {}),
+                on_desktop_upgrade: Arc::new(|| {}),
+            },
+        )
+        .await
+    }
+
+    pub async fn start_with_callbacks(
+        &self,
+        cfg: &AgentConfig,
+        callbacks: SupervisorCallbacks,
+    ) -> Result<AgentStatusSnapshot, String> {
         cfg.validate()?;
         if cfg.server_token.trim().is_empty() {
             return Err("XGPU Server Token is required before starting the agent".to_string());
@@ -190,7 +223,10 @@ impl AgentProcessManager {
 
         let mut child = Self::spawn_child(&bin, cfg)?;
         let pid = child.id();
-        let on_log_arc: Arc<dyn Fn(LogEntry) + Send + Sync> = Arc::new(on_log);
+        let on_log_arc = callbacks.on_log;
+        let on_status_arc = callbacks.on_status;
+        let on_upgraded_arc = callbacks.on_agent_upgraded;
+        let on_desktop_upgrade_arc = callbacks.on_desktop_upgrade;
         self.attach_pipes(&mut child, &on_log_arc);
 
         let (stop_tx, mut stop_rx) = oneshot::channel::<oneshot::Sender<()>>();
@@ -233,38 +269,72 @@ impl AgentProcessManager {
                             mgr.push_log("system", "xgpu-agent self-upgraded — restarting automatically...".into());
                             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                             let _ = std::fs::remove_file(format!("{}.old", bin_clone.display()));
-                            match Self::spawn_child(&bin_clone, &cfg_clone) {
+                            let cfg_path = config_file_path();
+                            let latest_cfg = if cfg_path.is_file() {
+                                let loaded = load_config_from(&cfg_path);
+                                if loaded.server_token.trim().is_empty() {
+                                    cfg_clone.clone()
+                                } else {
+                                    loaded
+                                }
+                            } else {
+                                cfg_clone.clone()
+                            };
+                            match Self::spawn_child(&bin_clone, &latest_cfg) {
                                 Ok(mut next_child) => {
                                     let next_pid = next_child.id();
                                     mgr.attach_pipes(&mut next_child, &on_log_arc);
-                                    if let Ok(mut guard) = mgr.inner.lock() {
+                                    let snap = {
+                                        let mut guard = mgr.inner.lock().unwrap();
                                         guard.state = AgentLifecycleState::Running;
                                         guard.pid = next_pid;
                                         guard.started_at = Some(Utc::now().to_rfc3339());
                                         guard.last_error = None;
-                                    }
+                                        Self::snapshot_locked(&guard)
+                                    };
                                     mgr.push_log("system", format!("Restarted upgraded xgpu-agent (pid={next_pid:?})"));
+                                    on_status_arc(snap);
+                                    on_upgraded_arc();
                                     child = next_child;
                                     continue;
                                 }
                                 Err(err) => {
                                     mgr.push_log("stderr", format!("Failed to restart upgraded xgpu-agent: {err}"));
-                                    if let Ok(mut guard) = mgr.inner.lock() {
+                                    let snap = {
+                                        let mut guard = mgr.inner.lock().unwrap();
                                         guard.state = AgentLifecycleState::Stopped;
                                         guard.pid = None;
                                         guard.last_error = Some(err);
                                         guard.stop_tx = None;
-                                    }
+                                        Self::snapshot_locked(&guard)
+                                    };
+                                    on_status_arc(snap);
                                     break;
                                 }
                             }
                         }
+                        if code == Some(DESKTOP_UPGRADE_EXIT_CODE) {
+                            mgr.push_log("system", "xgpu-agent verified XGPU Desktop update — handing off to silent installer...".into());
+                            let snap = {
+                                let mut guard = mgr.inner.lock().unwrap();
+                                guard.state = AgentLifecycleState::Stopped;
+                                guard.pid = None;
+                                guard.stop_tx = None;
+                                Self::snapshot_locked(&guard)
+                            };
+                            on_status_arc(snap);
+                            on_desktop_upgrade_arc();
+                            break;
+                        }
                         mgr.push_log("system", format!("xgpu-agent exited (code={code:?})"));
-                        if let Ok(mut guard) = mgr.inner.lock() {
+                        let snap = {
+                            let mut guard = mgr.inner.lock().unwrap();
                             guard.state = AgentLifecycleState::Stopped;
                             guard.pid = None;
                             guard.stop_tx = None;
-                        }
+                            Self::snapshot_locked(&guard)
+                        };
+                        on_status_arc(snap);
                         break;
                     }
                 }
@@ -360,5 +430,117 @@ mod tests {
 
         assert_eq!(snap.state, AgentLifecycleState::Running);
         assert_eq!(snap.pid, Some(4242));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn exit_code_42_automatically_restarts_agent_and_fires_upgraded_callback() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("runs.txt");
+        let script = dir.path().join("fake-agent.sh");
+        // First run exits 42 (upgrade restart); second run sleeps until stopped.
+        let body = format!(
+            "#!/bin/sh\n\
+             if [ ! -f \"{m}\" ]; then\n\
+               echo \"first:$XGPU_DESKTOP_SUPERVISED:$XGPU_DESKTOP_VERSION\" > \"{m}\"\n\
+               exit 42\n\
+             fi\n\
+             echo \"second\" >> \"{m}\"\n\
+             sleep 30\n",
+            m = marker.display()
+        );
+        std::fs::write(&script, body).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mgr = AgentProcessManager::new(script);
+        let cfg = AgentConfig {
+            server_token: "tok-test".into(),
+            ..AgentConfig::default()
+        };
+        let upgraded_count = Arc::new(AtomicUsize::new(0));
+        let upgraded_clone = Arc::clone(&upgraded_count);
+
+        mgr.start_with_callbacks(
+            &cfg,
+            SupervisorCallbacks {
+                on_log: Arc::new(|_| {}),
+                on_status: Arc::new(|_| {}),
+                on_agent_upgraded: Arc::new(move || {
+                    upgraded_clone.fetch_add(1, Ordering::SeqCst);
+                }),
+                on_desktop_upgrade: Arc::new(|| {}),
+            },
+        )
+        .await
+        .unwrap();
+
+        // Wait up to 3s for exit-42 respawn + callback.
+        for _ in 0..60 {
+            if upgraded_count.load(Ordering::SeqCst) >= 1 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(upgraded_count.load(Ordering::SeqCst), 1);
+        assert!(mgr.is_running());
+
+        let runs = std::fs::read_to_string(&marker).unwrap();
+        assert!(
+            runs.contains("first:1:"),
+            "expected supervised env in {runs}"
+        );
+        assert!(
+            runs.contains("second"),
+            "expected respawned second run in {runs}"
+        );
+
+        let stopped = mgr.stop().await.unwrap();
+        assert_eq!(stopped.state, AgentLifecycleState::Stopped);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn exit_code_43_triggers_desktop_upgrade_callback_and_stops_cleanly() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("fake-agent-desktop-upgrade.sh");
+        std::fs::write(&script, "#!/bin/sh\nexit 43\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mgr = AgentProcessManager::new(script);
+        let cfg = AgentConfig {
+            server_token: "tok-test".into(),
+            ..AgentConfig::default()
+        };
+        let desktop_calls = Arc::new(AtomicUsize::new(0));
+        let desktop_clone = Arc::clone(&desktop_calls);
+
+        mgr.start_with_callbacks(
+            &cfg,
+            SupervisorCallbacks {
+                on_log: Arc::new(|_| {}),
+                on_status: Arc::new(|_| {}),
+                on_agent_upgraded: Arc::new(|| {}),
+                on_desktop_upgrade: Arc::new(move || {
+                    desktop_clone.fetch_add(1, Ordering::SeqCst);
+                }),
+            },
+        )
+        .await
+        .unwrap();
+
+        for _ in 0..40 {
+            if desktop_calls.load(Ordering::SeqCst) >= 1 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(desktop_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(mgr.status().state, AgentLifecycleState::Stopped);
     }
 }

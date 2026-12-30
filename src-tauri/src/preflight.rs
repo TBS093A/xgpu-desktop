@@ -277,4 +277,25 @@ mod tests {
         assert_eq!(gpus[0].temperature_c, Some(54));
         assert_eq!(gpus[1].temperature_c, None);
     }
+
+    #[test]
+    fn probe_agent_version_returns_none_for_missing_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(probe_agent_version(&dir.path().join("missing-agent")), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_agent_version_reads_stdout_from_binary() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("xgpu-agent");
+        std::fs::write(&bin, "#!/bin/sh\necho 'xgpu-agent v0.20.0'\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            probe_agent_version(&bin).as_deref(),
+            Some("xgpu-agent v0.20.0")
+        );
+    }
 }

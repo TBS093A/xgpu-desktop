@@ -12,7 +12,9 @@ use config_store::{config_file_path, load_config_from, save_config_to};
 use domain::{
     AgentConfig, AgentStatusSnapshot, GpuSample, LogEntry, PreflightReport, ReleaseInfo, SyncResult,
 };
-use process_manager::AgentProcessManager;
+use process_manager::{AgentProcessManager, SupervisorCallbacks};
+use std::path::PathBuf;
+use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State, WindowEvent};
 
 struct AppState {
@@ -68,13 +70,77 @@ async fn start_managed_agent(
     app: &AppHandle,
     state: &AppState,
 ) -> Result<AgentStatusSnapshot, String> {
+    start_agent_with_manager(app, &state.manager).await
+}
+
+async fn start_agent_with_manager(
+    app: &AppHandle,
+    manager: &AgentProcessManager,
+) -> Result<AgentStatusSnapshot, String> {
     let cfg = load_config_from(&config_file_path());
     let log_app = app.clone();
-    let status = state
-        .manager
-        .start(&cfg, move |entry| {
-            let _ = log_app.emit("agent://log", entry);
-        })
+    let status_app = app.clone();
+    let upgraded_app = app.clone();
+    let desktop_app = app.clone();
+    let desktop_mgr = manager.clone();
+    let status = manager
+        .start_with_callbacks(
+            &cfg,
+            SupervisorCallbacks {
+                on_log: Arc::new(move |entry| {
+                    let _ = log_app.emit("agent://log", entry);
+                }),
+                on_status: Arc::new(move |snap| {
+                    let _ = status_app.emit("agent://status", snap);
+                }),
+                on_agent_upgraded: Arc::new(move || {
+                    let _ = upgraded_app.emit("agent://upgraded", ());
+                }),
+                on_desktop_upgrade: Arc::new(move || {
+                    let handle = desktop_app.clone();
+                    let mgr = desktop_mgr.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let req_path = config_store::desktop_update_request_path();
+                        let updates_root = config_store::desktop_updates_dir();
+                        match release_sync::read_and_verify_desktop_update_request(
+                            &req_path,
+                            &updates_root,
+                        ) {
+                            Ok(req) => {
+                                match release_sync::launch_desktop_installer(
+                                    &PathBuf::from(&req.installer_path),
+                                    &req.tag,
+                                    req.silent,
+                                ) {
+                                    Ok((launched, msg)) => {
+                                        mgr.push_log("system", msg);
+                                        if launched {
+                                            tokio::time::sleep(std::time::Duration::from_millis(
+                                                500,
+                                            ))
+                                            .await;
+                                            handle.exit(0);
+                                        }
+                                    }
+                                    Err(err) => {
+                                        mgr.push_log(
+                                            "stderr",
+                                            format!("Remote desktop update launch failed: {err}"),
+                                        );
+                                    }
+                                }
+                            }
+                            Err(err) => {
+                                mgr.push_log(
+                                    "stderr",
+                                    format!("Remote desktop update verification failed: {err}"),
+                                );
+                            }
+                        }
+                    });
+                }),
+            },
+        )
         .await?;
     let _ = app.emit("agent://status", &status);
     Ok(status)
@@ -251,21 +317,14 @@ pub fn run() {
         .setup(move |app| {
             tray::setup_tray(app.handle(), tray_manager.clone())?;
 
-            // Optional auto-start of the background agent on app launch.
+            // Optional auto-start of the background agent on app launch (or forced after remote desktop upgrade).
             let cfg = load_config_from(&config_file_path());
-            if cfg.auto_start_agent && !cfg.server_token.trim().is_empty() {
+            let force_autostart = std::env::args().any(|a| a == "--auto-start-agent");
+            if (cfg.auto_start_agent || force_autostart) && !cfg.server_token.trim().is_empty() {
                 let mgr = manager.clone();
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
-                    let emit_h = handle.clone();
-                    if let Ok(status) = mgr
-                        .start(&cfg, move |entry| {
-                            let _ = emit_h.emit("agent://log", entry);
-                        })
-                        .await
-                    {
-                        let _ = handle.emit("agent://status", status);
-                    }
+                    let _ = start_agent_with_manager(&handle, &mgr).await;
                 });
             }
             Ok(())
