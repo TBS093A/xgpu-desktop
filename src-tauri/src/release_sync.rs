@@ -529,15 +529,17 @@ pub fn launch_desktop_installer(
                 ),
             ));
         }
-        return match Command::new(dest).spawn() {
+        match Command::new(dest).spawn() {
             Ok(_) => Ok((
                 true,
                 format!(
                     "Uruchomiono instalator XGPU Desktop {tag} (SHA-256 zweryfikowany). Aplikacja zamknie się, aby dokończyć aktualizację."
                 ),
             )),
-            Err(e) => Err(format!("Nie udało się uruchomić instalatora {dest_str}: {e}")),
-        };
+            Err(e) => Err(format!(
+                "Nie udało się uruchomić instalatora {dest_str}: {e}"
+            )),
+        }
     }
 
     #[cfg(target_os = "linux")]
