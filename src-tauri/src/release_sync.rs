@@ -457,8 +457,8 @@ pub fn read_and_verify_desktop_update_request(
     let raw = fs::read_to_string(request_path)
         .map_err(|e| format!("Read desktop update request failed: {e}"))?;
     let _ = fs::remove_file(request_path);
-    let req: DesktopUpdateRequest =
-        serde_json::from_str(&raw).map_err(|e| format!("Invalid desktop update request JSON: {e}"))?;
+    let req: DesktopUpdateRequest = serde_json::from_str(&raw)
+        .map_err(|e| format!("Invalid desktop update request JSON: {e}"))?;
     let installer = PathBuf::from(&req.installer_path);
     let canon_root = fs::canonicalize(updates_root)
         .map_err(|e| format!("Resolve desktop updates dir failed: {e}"))?;
@@ -508,9 +508,8 @@ pub fn launch_desktop_installer(
                 .ok()
                 .map(|p| p.to_string_lossy().to_string())
                 .filter(|s| {
-                    !s.chars().any(|c| {
-                        matches!(c, '"' | '&' | '|' | '<' | '>' | '^' | '%' | '\r' | '\n')
-                    })
+                    !s.chars()
+                        .any(|c| matches!(c, '"' | '&' | '|' | '<' | '>' | '^' | '%' | '\r' | '\n'))
                 });
             let mut script = format!("timeout /t 2 /nobreak >NUL & \"{dest_str}\" /S");
             if let Some(exe) = current_exe {
@@ -520,7 +519,9 @@ pub fn launch_desktop_installer(
                 .args(["/C", &script])
                 .creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW)
                 .spawn()
-                .map_err(|e| format!("Nie udało się uruchomić cichego instalatora {dest_str}: {e}"))?;
+                .map_err(|e| {
+                    format!("Nie udało się uruchomić cichego instalatora {dest_str}: {e}")
+                })?;
             return Ok((
                 true,
                 format!(
@@ -744,7 +745,10 @@ mod tests {
         assert_eq!(verified.tag, "v0.9.0");
         assert_eq!(verified.sha256, good_hex);
         assert!(verified.silent);
-        assert!(!req_path.exists(), "request file must be consumed after read");
+        assert!(
+            !req_path.exists(),
+            "request file must be consumed after read"
+        );
     }
 
     #[test]
@@ -779,9 +783,13 @@ mod tests {
             sha256: evil_hex,
             silent: true,
         };
-        fs::write(&escape_req_path, serde_json::to_string(&escape_req).unwrap()).unwrap();
-        let err = read_and_verify_desktop_update_request(&escape_req_path, &updates_root)
-            .unwrap_err();
+        fs::write(
+            &escape_req_path,
+            serde_json::to_string(&escape_req).unwrap(),
+        )
+        .unwrap();
+        let err =
+            read_and_verify_desktop_update_request(&escape_req_path, &updates_root).unwrap_err();
         assert!(err.contains("outside updates dir"), "unexpected err: {err}");
     }
 }

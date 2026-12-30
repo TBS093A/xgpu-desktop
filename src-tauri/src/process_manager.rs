@@ -488,8 +488,14 @@ mod tests {
         assert!(mgr.is_running());
 
         let runs = std::fs::read_to_string(&marker).unwrap();
-        assert!(runs.contains("first:1:"), "expected supervised env in {runs}");
-        assert!(runs.contains("second"), "expected respawned second run in {runs}");
+        assert!(
+            runs.contains("first:1:"),
+            "expected supervised env in {runs}"
+        );
+        assert!(
+            runs.contains("second"),
+            "expected respawned second run in {runs}"
+        );
 
         let stopped = mgr.stop().await.unwrap();
         assert_eq!(stopped.state, AgentLifecycleState::Stopped);
