@@ -42,7 +42,7 @@ jobs:
           rc=0; detail=$(python3 ci-shared.py verify) || rc=$?
           echo "$detail"
           python3 ci-gate.py result shared-ci "$rc" "$detail"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: gate-ci-policy
@@ -68,7 +68,7 @@ jobs:
           rm -rf .gitleaks-src
           leaks=$(python3 -c "import json; print(len(json.load(open('gitleaks-report.json'))))" 2>/dev/null || echo "?")
           python3 ci-gate.py result secrets "$rc" "$leaks leaks in tracked files"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: gate-secrets
@@ -92,7 +92,7 @@ jobs:
             --severity HIGH,CRITICAL /src
           python3 ci-gate.py trivy trivy-fs-report.json --name sca-fs \
             --fail-on "$FAIL_SEVERITIES" --ignore-unfixed
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: gate-sca-fs
@@ -121,7 +121,7 @@ jobs:
       - name: design system drift vs xgpu-frontend@develop (advisory)
         continue-on-error: true
         run: npm run check:design -- --github
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: gate-frontend
@@ -204,13 +204,13 @@ jobs:
       - name: Record gate result (linux)
         if: matrix.platform == 'linux'
         run: python3 ci-gate.py result tests 0 "Rust unit tests + clippy -D warnings + Tauri v2 Windows/Linux (.deb/.rpm) bundles"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && matrix.platform == 'linux'
         with:
           name: gate-bundle
           path: gate-results.json
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: xgpu-desktop-${{ matrix.platform }}
           path: |
@@ -247,7 +247,7 @@ jobs:
           if [ "${#files[@]}" -gt 0 ]; then jq -s 'add' "${files[@]}" > gate-results.json; else echo '{}' > gate-results.json; fi
           python3 build-pr-comment.py > comment.json
           jq -r .body comment.json | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() }}
         with:
           name: pre-merge-gate-results
