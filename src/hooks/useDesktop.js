@@ -120,10 +120,12 @@ export function useDesktop() {
   const agentUpdateAvailable = useMemo(() => {
     if (!release) return false;
     if (!preflight?.agentBinaryInstalled) return true;
-    // The binary reports a commit, not a release: compare the tag Sync recorded beside it. A
-    // binary without one was not installed by Sync, so its version is unknown: offer the update.
-    if (!preflight.agentRelease) return true;
-    return isNewerSemver(preflight.agentRelease, release.tag);
+    // Prefer semver printed directly by `xgpu-agent --version` (e.g. "xgpu-agent v0.20.0");
+    // fall back to the sibling `.release` marker for legacy commit-SHA binaries.
+    const binarySemver = (preflight.agentVersion || '').match(/v?\d+\.\d+\.\d+/);
+    const currentTag = binarySemver ? binarySemver[0] : preflight.agentRelease;
+    if (!currentTag) return true;
+    return isNewerSemver(currentTag, release.tag);
   }, [preflight, release]);
   const desktopUpdateAvailable = Boolean(desktopUpdate?.updateAvailable);
 
