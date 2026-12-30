@@ -479,9 +479,50 @@ pub fn read_and_verify_desktop_update_request(
     })
 }
 
+/// Build a self-contained PowerShell script that runs a SHA-256-verified Windows NSIS installer
+/// silently (`/S`) via native `Start-Process` (avoiding `cmd.exe /C` quoting issues) and
+/// relaunches `XGPU Desktop` from `relaunch_exe` with `--auto-start-agent`.
+pub fn build_windows_silent_upgrade_ps1(
+    installer_path: &str,
+    relaunch_exe: Option<&str>,
+    log_path: &str,
+) -> Result<String, String> {
+    if installer_path.contains(['\r', '\n']) || log_path.contains(['\r', '\n']) {
+        return Err("Refusing silent launch for path containing newline".to_string());
+    }
+    let ps_quote = |s: &str| format!("'{}'", s.replace('\'', "''"));
+    let exe_lit = relaunch_exe
+        .filter(|s| !s.contains(['\r', '\n']))
+        .map(ps_quote)
+        .unwrap_or_else(|| "$null".to_string());
+    Ok(format!(
+        "$ErrorActionPreference = 'Continue'\r\n\
+         $log = {log}\r\n\
+         $installer = {inst}\r\n\
+         $exe = {exe}\r\n\
+         $fallback = Join-Path $env:LOCALAPPDATA 'XGPU Desktop\\xgpu-desktop.exe'\r\n\
+         \"[$(Get-Date -Format o)] Starting silent XGPU Desktop upgrade: $installer\" | Out-File -FilePath $log -Encoding utf8\r\n\
+         Start-Sleep -Seconds 2\r\n\
+         Stop-Process -Name 'xgpu-desktop' -Force -ErrorAction SilentlyContinue\r\n\
+         Start-Sleep -Seconds 1\r\n\
+         $p = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru\r\n\
+         \"[$(Get-Date -Format o)] Installer exit code: $($p.ExitCode)\" | Out-File -FilePath $log -Append -Encoding utf8\r\n\
+         $launch = $null\r\n\
+         if ($exe -and (Test-Path -LiteralPath $exe)) {{ $launch = $exe }}\r\n\
+         elseif (Test-Path -LiteralPath $fallback) {{ $launch = $fallback }}\r\n\
+         if ($launch) {{\r\n\
+           \"[$(Get-Date -Format o)] Relaunching $launch --auto-start-agent\" | Out-File -FilePath $log -Append -Encoding utf8\r\n\
+           Start-Process -FilePath $launch -ArgumentList '--auto-start-agent'\r\n\
+         }}\r\n",
+        log = ps_quote(log_path),
+        inst = ps_quote(installer_path),
+        exe = exe_lit,
+    ))
+}
+
 /// Launch a SHA-256-verified desktop installer. When `silent` is true on Windows, runs the NSIS
-/// installer unattended (`/S`) via a detached helper and relaunches XGPU Desktop with
-/// `--auto-start-agent`.
+/// installer unattended (`/S`) via a detached PowerShell helper script and relaunches XGPU Desktop
+/// with `--auto-start-agent`.
 pub fn launch_desktop_installer(
     dest: &Path,
     tag: &str,
@@ -496,27 +537,32 @@ pub fn launch_desktop_installer(
         const DETACHED_PROCESS: u32 = 0x0000_0008;
 
         if silent {
-            if dest_str
-                .chars()
-                .any(|c| matches!(c, '"' | '&' | '|' | '<' | '>' | '^' | '%' | '\r' | '\n'))
-            {
-                return Err(format!(
-                    "Refusing silent launch for unsafe installer path: {dest_str}"
-                ));
-            }
+            let dir = dest
+                .parent()
+                .ok_or_else(|| format!("Invalid desktop installer parent dir: {dest_str}"))?;
+            let script_path = dir.join("apply-desktop-upgrade.ps1");
+            let log_path = dir.join("apply-desktop-upgrade.log");
             let current_exe = std::env::current_exe()
                 .ok()
-                .map(|p| p.to_string_lossy().to_string())
-                .filter(|s| {
-                    !s.chars()
-                        .any(|c| matches!(c, '"' | '&' | '|' | '<' | '>' | '^' | '%' | '\r' | '\n'))
-                });
-            let mut script = format!("timeout /t 2 /nobreak >NUL & \"{dest_str}\" /S");
-            if let Some(exe) = current_exe {
-                script.push_str(&format!(" & start \"\" \"{exe}\" --auto-start-agent"));
-            }
-            Command::new("cmd.exe")
-                .args(["/C", &script])
+                .map(|p| p.to_string_lossy().to_string());
+            let ps1 = build_windows_silent_upgrade_ps1(
+                &dest_str,
+                current_exe.as_deref(),
+                &log_path.to_string_lossy(),
+            )?;
+            fs::write(&script_path, ps1)
+                .map_err(|e| format!("Nie udało się zapisać skryptu aktualizacji: {e}"))?;
+            Command::new("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                ])
+                .arg(&script_path)
                 .creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW)
                 .spawn()
                 .map_err(|e| {
@@ -793,5 +839,19 @@ mod tests {
         let err =
             read_and_verify_desktop_update_request(&escape_req_path, &updates_root).unwrap_err();
         assert!(err.contains("outside updates dir"), "unexpected err: {err}");
+    }
+
+    #[test]
+    fn builds_windows_silent_upgrade_ps1_with_escaped_paths() {
+        let ps1 = build_windows_silent_upgrade_ps1(
+            r"C:\Users\zukka\AppData\Roaming\xgpu-desktop\updates\v0.9.1\XGPU.Desktop_0.9.1_x64-setup.exe",
+            Some(r"D:\Software\New folder\XGPU Desktop\xgpu-desktop.exe"),
+            r"C:\Users\zukka\AppData\Roaming\xgpu-desktop\updates\v0.9.1\upgrade.log",
+        )
+        .unwrap();
+        assert!(ps1.contains("ArgumentList '/S'"));
+        assert!(ps1.contains("--auto-start-agent"));
+        assert!(ps1.contains(r"D:\Software\New folder\XGPU Desktop\xgpu-desktop.exe"));
+        assert!(build_windows_silent_upgrade_ps1("bad\npath.exe", None, "log").is_err());
     }
 }

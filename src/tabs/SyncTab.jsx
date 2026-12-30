@@ -21,11 +21,12 @@ function ReleaseRows({ tag, upToDate, assetLabel, assetName, sha256Url }) {
   );
 }
 
-/** The release Sync installed and the commit the binary reports, e.g. "v0.6.0 (c4d2536)". */
+/** The installed agent version: semver from `--version` (v0.20.0+) or Sync marker + short commit. */
 function installedAgent(preflight) {
   if (!preflight?.agentBinaryInstalled) return 'niezainstalowana';
-  const commit = (preflight.agentVersion || '').replace(/^xgpu-agent\s+/, '');
-  const short = /^[0-9a-f]{40}$/i.test(commit) ? commit.slice(0, 7) : commit;
+  const raw = (preflight.agentVersion || '').replace(/^xgpu-agent\s+/, '').trim();
+  if (/^v?\d+\.\d+\.\d+/.test(raw)) return raw.startsWith('v') ? raw : `v${raw}`;
+  const short = /^[0-9a-f]{40}$/i.test(raw) ? raw.slice(0, 7) : raw;
   if (!preflight.agentRelease) return `nieznane wydanie${short ? ` (${short})` : ''}`;
   return short ? `${preflight.agentRelease} (${short})` : preflight.agentRelease;
 }
