@@ -503,8 +503,8 @@ pub fn build_windows_silent_upgrade_ps1(
          $fallback = Join-Path $env:LOCALAPPDATA 'XGPU Desktop\\xgpu-desktop.exe'\r\n\
          \"[$(Get-Date -Format o)] Starting silent XGPU Desktop upgrade: $installer\" | Out-File -FilePath $log -Encoding utf8\r\n\
          Start-Sleep -Seconds 2\r\n\
-         Stop-Process -Name 'xgpu-desktop' -Force -ErrorAction SilentlyContinue\r\n\
-         Start-Sleep -Seconds 1\r\n\
+         Stop-Process -Name 'xgpu-desktop','XGPU Desktop' -Force -ErrorAction SilentlyContinue\r\n\
+         Start-Sleep -Seconds 2\r\n\
          $p = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru\r\n\
          \"[$(Get-Date -Format o)] Installer exit code: $($p.ExitCode)\" | Out-File -FilePath $log -Append -Encoding utf8\r\n\
          $launch = $null\r\n\
@@ -533,8 +533,11 @@ pub fn launch_desktop_installer(
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
+        // NEVER combine DETACHED_PROCESS (0x8) with CREATE_NO_WINDOW (0x08000000) — they are
+        // mutually exclusive in Win32 CreateProcess and prevent console apps like powershell.exe
+        // from starting at all.
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
 
         if silent {
             let dir = dest
@@ -552,7 +555,17 @@ pub fn launch_desktop_installer(
             )?;
             fs::write(&script_path, ps1)
                 .map_err(|e| format!("Nie udało się zapisać skryptu aktualizacji: {e}"))?;
-            Command::new("powershell.exe")
+            let ps_exe = std::env::var_os("SystemRoot")
+                .map(|r| {
+                    PathBuf::from(r)
+                        .join("System32")
+                        .join("WindowsPowerShell")
+                        .join("v1.0")
+                        .join("powershell.exe")
+                })
+                .filter(|p| p.is_file())
+                .unwrap_or_else(|| PathBuf::from("powershell.exe"));
+            Command::new(&ps_exe)
                 .args([
                     "-NoProfile",
                     "-NonInteractive",
@@ -563,7 +576,7 @@ pub fn launch_desktop_installer(
                     "-File",
                 ])
                 .arg(&script_path)
-                .creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW)
+                .creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
                 .spawn()
                 .map_err(|e| {
                     format!("Nie udało się uruchomić cichego instalatora {dest_str}: {e}")
