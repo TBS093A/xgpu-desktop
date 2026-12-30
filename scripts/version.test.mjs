@@ -65,12 +65,13 @@ test('stampVersionFiles updates package.json, tauri.conf.json, and Cargo.toml to
   }
 });
 
-test('verifyReleaseAssets accepts matching installers and rejects stale version filenames', () => {
+test('verifyReleaseAssets accepts matching .exe/.deb/.rpm installers and rejects stale version filenames', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'xgpu-assets-'));
   try {
     fs.writeFileSync(path.join(tmp, 'XGPU.Desktop_0.3.2_x64-setup.exe'), 'exe');
     fs.writeFileSync(path.join(tmp, 'XGPU.Desktop_0.3.2_amd64.deb'), 'deb');
-    assert.equal(verifyReleaseAssets('0.3.2', tmp).length, 2);
+    fs.writeFileSync(path.join(tmp, 'XGPU.Desktop-0.3.2-1.x86_64.rpm'), 'rpm');
+    assert.equal(verifyReleaseAssets('0.3.2', tmp).length, 3);
 
     assert.throws(() => verifyReleaseAssets('0.3.3', tmp), /Installer version mismatch/);
   } finally {
