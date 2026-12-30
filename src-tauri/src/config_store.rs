@@ -27,6 +27,10 @@ pub fn desktop_updates_dir() -> PathBuf {
     app_data_dir().join("updates")
 }
 
+pub fn desktop_update_request_path() -> PathBuf {
+    app_data_dir().join("desktop-update-request.json")
+}
+
 pub fn load_config_from(path: &Path) -> AgentConfig {
     let mut cfg: AgentConfig = match fs::read_to_string(path) {
         Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),

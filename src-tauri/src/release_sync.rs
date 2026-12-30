@@ -7,11 +7,26 @@
 
 use crate::config_store::{desktop_updates_dir, managed_agent_binary_path};
 use crate::domain::{DesktopUpdateInfo, DesktopUpdateResult, ReleaseInfo, SyncResult};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// Handoff payload written by `xgpu-agent` to `XGPU_DESKTOP_UPDATE_REQUEST` before exiting with
+/// exit code 43 (`DESKTOP_UPGRADE_EXIT_CODE`) so XGPU Desktop can re-verify and run it silently.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DesktopUpdateRequest {
+    pub tag: String,
+    pub installer_path: String,
+    pub sha256: String,
+    #[serde(default = "default_true")]
+    pub silent: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
 
 const USER_AGENT: &str = concat!("xgpu-desktop/", env!("CARGO_PKG_VERSION"));
 
@@ -421,46 +436,7 @@ pub async fn download_and_launch_desktop_update(
     replace_file_atomically(&tmp, &dest)?;
 
     let dest_str = dest.to_string_lossy().to_string();
-
-    #[cfg(target_os = "windows")]
-    let (launched, message) = match Command::new(&dest).spawn() {
-        Ok(_) => (
-            true,
-            format!(
-                "Uruchomiono instalator XGPU Desktop {} (SHA-256 zweryfikowany). Aplikacja zamknie się, aby dokończyć aktualizację.",
-                info.latest_tag
-            ),
-        ),
-        Err(e) => {
-            return Err(format!("Nie udało się uruchomić instalatora {dest_str}: {e}"));
-        }
-    };
-
-    #[cfg(target_os = "linux")]
-    let (launched, message) = {
-        let opened = Command::new("xdg-open").arg(&dest).spawn().is_ok();
-        let msg = if opened {
-            format!(
-                "Pobrano i zweryfikowano {} (SHA-256 OK). Otwarto pakiet — lub zainstaluj w terminalu: sudo apt install -y \"{}\"",
-                info.latest_tag, dest_str
-            )
-        } else {
-            format!(
-                "Pobrano i zweryfikowano {} (SHA-256 OK). Zainstaluj pakiet poleceniem: sudo apt install -y \"{}\"",
-                info.latest_tag, dest_str
-            )
-        };
-        (opened, msg)
-    };
-
-    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-    let (launched, message) = (
-        false,
-        format!(
-            "Pobrano i zweryfikowano {} w: {}",
-            info.latest_tag, dest_str
-        ),
-    );
+    let (launched, message) = launch_desktop_installer(&dest, &info.latest_tag, false)?;
 
     Ok(DesktopUpdateResult {
         tag: info.latest_tag.clone(),
@@ -470,6 +446,130 @@ pub async fn download_and_launch_desktop_update(
         launched,
         message,
     })
+}
+
+/// Read, consume, and cryptographically re-verify a remote desktop upgrade handoff written by
+/// `xgpu-agent`. Refuses any installer outside `updates_root` or whose SHA-256 does not match.
+pub fn read_and_verify_desktop_update_request(
+    request_path: &Path,
+    updates_root: &Path,
+) -> Result<DesktopUpdateRequest, String> {
+    let raw = fs::read_to_string(request_path)
+        .map_err(|e| format!("Read desktop update request failed: {e}"))?;
+    let _ = fs::remove_file(request_path);
+    let req: DesktopUpdateRequest =
+        serde_json::from_str(&raw).map_err(|e| format!("Invalid desktop update request JSON: {e}"))?;
+    let installer = PathBuf::from(&req.installer_path);
+    let canon_root = fs::canonicalize(updates_root)
+        .map_err(|e| format!("Resolve desktop updates dir failed: {e}"))?;
+    let canon_installer = fs::canonicalize(&installer)
+        .map_err(|e| format!("Resolve desktop installer failed: {e}"))?;
+    if !canon_installer.starts_with(&canon_root) {
+        return Err(format!(
+            "Refusing desktop installer outside updates dir: {}",
+            canon_installer.display()
+        ));
+    }
+    let bytes =
+        fs::read(&canon_installer).map_err(|e| format!("Read desktop installer failed: {e}"))?;
+    verify_sha256(&bytes, &req.sha256)?;
+    Ok(DesktopUpdateRequest {
+        installer_path: canon_installer.to_string_lossy().to_string(),
+        ..req
+    })
+}
+
+/// Launch a SHA-256-verified desktop installer. When `silent` is true on Windows, runs the NSIS
+/// installer unattended (`/S`) via a detached helper and relaunches XGPU Desktop with
+/// `--auto-start-agent`.
+pub fn launch_desktop_installer(
+    dest: &Path,
+    tag: &str,
+    silent: bool,
+) -> Result<(bool, String), String> {
+    let dest_str = dest.to_string_lossy().to_string();
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+
+        if silent {
+            if dest_str
+                .chars()
+                .any(|c| matches!(c, '"' | '&' | '|' | '<' | '>' | '^' | '%' | '\r' | '\n'))
+            {
+                return Err(format!(
+                    "Refusing silent launch for unsafe installer path: {dest_str}"
+                ));
+            }
+            let current_exe = std::env::current_exe()
+                .ok()
+                .map(|p| p.to_string_lossy().to_string())
+                .filter(|s| {
+                    !s.chars().any(|c| {
+                        matches!(c, '"' | '&' | '|' | '<' | '>' | '^' | '%' | '\r' | '\n')
+                    })
+                });
+            let mut script = format!("timeout /t 2 /nobreak >NUL & \"{dest_str}\" /S");
+            if let Some(exe) = current_exe {
+                script.push_str(&format!(" & start \"\" \"{exe}\" --auto-start-agent"));
+            }
+            Command::new("cmd.exe")
+                .args(["/C", &script])
+                .creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW)
+                .spawn()
+                .map_err(|e| format!("Nie udało się uruchomić cichego instalatora {dest_str}: {e}"))?;
+            return Ok((
+                true,
+                format!(
+                    "Uruchomiono cichą aktualizację XGPU Desktop {tag} (SHA-256 zweryfikowany). Aplikacja zrestartuje się automatycznie."
+                ),
+            ));
+        }
+        return match Command::new(dest).spawn() {
+            Ok(_) => Ok((
+                true,
+                format!(
+                    "Uruchomiono instalator XGPU Desktop {tag} (SHA-256 zweryfikowany). Aplikacja zamknie się, aby dokończyć aktualizację."
+                ),
+            )),
+            Err(e) => Err(format!("Nie udało się uruchomić instalatora {dest_str}: {e}")),
+        };
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if silent {
+            return Ok((
+                false,
+                format!(
+                    "Pobrano i zweryfikowano {tag} (SHA-256 OK). Zainstaluj pakiet poleceniem: sudo apt install -y \"{dest_str}\""
+                ),
+            ));
+        }
+        let opened = Command::new("xdg-open").arg(dest).spawn().is_ok();
+        let msg = if opened {
+            format!(
+                "Pobrano i zweryfikowano {tag} (SHA-256 OK). Otwarto pakiet — lub zainstaluj w terminalu: sudo apt install -y \"{dest_str}\""
+            )
+        } else {
+            format!(
+                "Pobrano i zweryfikowano {tag} (SHA-256 OK). Zainstaluj pakiet poleceniem: sudo apt install -y \"{dest_str}\""
+            )
+        };
+        Ok((opened, msg))
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        let _ = silent;
+        Ok((
+            false,
+            format!("Pobrano i zweryfikowano {tag} w: {dest_str}"),
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -615,5 +715,73 @@ mod tests {
             release_marker_path(&binary),
             dir.path().join("xgpu-agent.release")
         );
+    }
+
+    #[test]
+    fn verifies_and_consumes_remote_desktop_update_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let updates_root = dir.path().join("updates");
+        let tag_dir = updates_root.join("v0.9.0");
+        fs::create_dir_all(&tag_dir).unwrap();
+        let installer = tag_dir.join("XGPU.Desktop_0.9.0_x64-setup.exe");
+        let payload = b"verified-installer-payload";
+        fs::write(&installer, payload).unwrap();
+
+        let mut h = Sha256::new();
+        h.update(payload);
+        let good_hex = hex::encode(h.finalize());
+
+        let req_path = dir.path().join("desktop-update-request.json");
+        let req = DesktopUpdateRequest {
+            tag: "v0.9.0".into(),
+            installer_path: installer.to_string_lossy().to_string(),
+            sha256: good_hex.clone(),
+            silent: true,
+        };
+        fs::write(&req_path, serde_json::to_string(&req).unwrap()).unwrap();
+
+        let verified = read_and_verify_desktop_update_request(&req_path, &updates_root).unwrap();
+        assert_eq!(verified.tag, "v0.9.0");
+        assert_eq!(verified.sha256, good_hex);
+        assert!(verified.silent);
+        assert!(!req_path.exists(), "request file must be consumed after read");
+    }
+
+    #[test]
+    fn rejects_tampered_or_escaped_desktop_update_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let updates_root = dir.path().join("updates");
+        fs::create_dir_all(&updates_root).unwrap();
+        let inside = updates_root.join("good.exe");
+        fs::write(&inside, b"real-bytes").unwrap();
+
+        // 1) Tampered SHA-256 must be rejected.
+        let req_path = dir.path().join("req-bad-sha.json");
+        let bad_sha_req = DesktopUpdateRequest {
+            tag: "v0.9.0".into(),
+            installer_path: inside.to_string_lossy().to_string(),
+            sha256: "0".repeat(64),
+            silent: true,
+        };
+        fs::write(&req_path, serde_json::to_string(&bad_sha_req).unwrap()).unwrap();
+        assert!(read_and_verify_desktop_update_request(&req_path, &updates_root).is_err());
+
+        // 2) Installer outside updates_root must be rejected even with a valid SHA-256.
+        let outside = dir.path().join("evil.exe");
+        fs::write(&outside, b"evil-bytes").unwrap();
+        let mut h = Sha256::new();
+        h.update(b"evil-bytes");
+        let evil_hex = hex::encode(h.finalize());
+        let escape_req_path = dir.path().join("req-escape.json");
+        let escape_req = DesktopUpdateRequest {
+            tag: "v0.9.0".into(),
+            installer_path: outside.to_string_lossy().to_string(),
+            sha256: evil_hex,
+            silent: true,
+        };
+        fs::write(&escape_req_path, serde_json::to_string(&escape_req).unwrap()).unwrap();
+        let err = read_and_verify_desktop_update_request(&escape_req_path, &updates_root)
+            .unwrap_err();
+        assert!(err.contains("outside updates dir"), "unexpected err: {err}");
     }
 }

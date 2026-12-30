@@ -88,11 +88,18 @@ export function useDesktop() {
 
     let unsubLog = () => {};
     let unsubStatus = () => {};
+    let unsubUpgraded = () => {};
     subscribeEvent('agent://log', (entry) => setLogs((prev) => [...prev.slice(-(LOG_BUFFER - 1)), entry])).then((fn) => {
       unsubLog = fn;
     });
     subscribeEvent('agent://status', setStatus).then((fn) => {
       unsubStatus = fn;
+    });
+    subscribeEvent('agent://upgraded', () => {
+      reloadPreflight();
+      if (desktopApi.isNativeShell()) checkAllUpdates({ silent: true });
+    }).then((fn) => {
+      unsubUpgraded = fn;
     });
     const gpuTimer = setInterval(async () => {
       try {
@@ -106,6 +113,7 @@ export function useDesktop() {
       clearInterval(gpuTimer);
       unsubLog();
       unsubStatus();
+      unsubUpgraded();
     };
   }, [refreshAll, checkAllUpdates]);
 
