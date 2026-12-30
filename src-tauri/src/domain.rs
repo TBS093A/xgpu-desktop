@@ -223,6 +223,8 @@ pub struct ReleaseInfo {
     pub asset_name: String,
     pub download_url: String,
     pub sha256_url: Option<String>,
+    #[serde(default)]
+    pub signature_url: Option<String>,
     pub published_at: Option<String>,
 }
 
@@ -233,6 +235,8 @@ pub struct SyncResult {
     pub installed_path: String,
     pub sha256: String,
     pub verified: bool,
+    #[serde(default)]
+    pub signature_verified: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -244,6 +248,8 @@ pub struct DesktopUpdateInfo {
     pub asset_name: String,
     pub download_url: String,
     pub sha256_url: Option<String>,
+    #[serde(default)]
+    pub signature_url: Option<String>,
     pub published_at: Option<String>,
 }
 
@@ -254,6 +260,8 @@ pub struct DesktopUpdateResult {
     pub installer_path: String,
     pub sha256: String,
     pub verified: bool,
+    #[serde(default)]
+    pub signature_verified: bool,
     pub launched: bool,
     pub message: String,
 }

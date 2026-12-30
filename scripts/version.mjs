@@ -128,20 +128,26 @@ export function verifyReleaseAssets(version, assetsDir) {
     throw new Error(`Assets directory does not exist: ${assetsDir}`);
   }
   const entries = fs.readdirSync(assetsDir);
-  const installers = entries.filter((name) => name.endsWith('.exe') || name.endsWith('.deb'));
+  const installers = entries.filter(
+    (name) => name.endsWith('.exe') || name.endsWith('.deb') || name.endsWith('.rpm'),
+  );
   if (installers.length === 0) {
-    throw new Error(`No .exe or .deb installer assets found in ${assetsDir}`);
+    throw new Error(`No .exe, .deb, or .rpm installer assets found in ${assetsDir}`);
   }
   const hasExe = installers.some((name) => name.endsWith('.exe'));
   const hasDeb = installers.some((name) => name.endsWith('.deb'));
-  if (!hasExe || !hasDeb) {
-    throw new Error(`Expected both .exe and .deb installers in ${assetsDir}, found: ${installers.join(', ')}`);
+  const hasRpm = installers.some((name) => name.endsWith('.rpm'));
+  if (!hasExe || !hasDeb || !hasRpm) {
+    throw new Error(
+      `Expected .exe, .deb, and .rpm installers in ${assetsDir}, found: ${installers.join(', ')}`,
+    );
   }
-  const marker = `_${version}_`;
-  const mismatched = installers.filter((name) => !name.includes(marker));
+  const escaped = version.replace(/\./g, '\\.');
+  const markerRe = new RegExp(`[_-]${escaped}[_.-]`);
+  const mismatched = installers.filter((name) => !markerRe.test(name));
   if (mismatched.length > 0) {
     throw new Error(
-      `Installer version mismatch for release v${version} (expected '${marker}' in filename): ${mismatched.join(', ')}`,
+      `Installer version mismatch for release v${version} (expected version '${version}' in filename): ${mismatched.join(', ')}`,
     );
   }
   return installers;

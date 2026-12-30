@@ -2,11 +2,14 @@
 //! and `XGPU Desktop` self-updates (from `TBS093A/xgpu-desktop`).
 //!
 //! Security invariant (SEC05/SEC08): Every downloaded binary or installer is verified against its
-//! published `.sha256` digest before being atomically moved into place or executed; mismatched
-//! digests are rejected immediately.
+//! published `.sha256` digest AND, whenever a release Ed25519/minisign public key is pinned
+//! (compile-time `XGPU_RELEASE_PUBLIC_KEY` or runtime env override), cryptographically verified
+//! against `<asset>.minisig` before touching disk or executing. Mismatched digests or forged/missing
+//! signatures are rejected immediately.
 
 use crate::config_store::{desktop_updates_dir, managed_agent_binary_path};
 use crate::domain::{DesktopUpdateInfo, DesktopUpdateResult, ReleaseInfo, SyncResult};
+use minisign_verify::{PublicKey, Signature};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -90,35 +93,115 @@ pub fn expected_asset_name(os: &str, arch: &str) -> Result<String, String> {
     Ok(format!("xgpu-agent-{go_os}-{go_arch}{ext}"))
 }
 
+/// Detect whether the current Linux host prefers `.rpm` packages over `.deb`.
+fn linux_prefers_rpm() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        if Path::new("/etc/debian_version").is_file() {
+            return false;
+        }
+        Path::new("/etc/redhat-release").is_file()
+            || Path::new("/etc/fedora-release").is_file()
+            || Path::new("/etc/SuSE-release").is_file()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 /// Match the desktop installer asset for a target `(os, arch)` pair.
 fn select_desktop_asset<'a>(assets: &'a [GhAsset], os: &str, arch: &str) -> Option<&'a GhAsset> {
+    select_desktop_asset_with_pkg_kind(assets, os, arch, linux_prefers_rpm())
+}
+
+fn select_desktop_asset_with_pkg_kind<'a>(
+    assets: &'a [GhAsset],
+    os: &str,
+    arch: &str,
+    prefer_rpm: bool,
+) -> Option<&'a GhAsset> {
     let is_arm = matches!(arch, "aarch64" | "arm64");
+    let is_installer = |name: &str, ext: &str| {
+        name.ends_with(ext) && !name.ends_with(".sha256") && !name.ends_with(".minisig")
+    };
     match os {
         "windows" => assets
             .iter()
-            .find(|a| a.name.ends_with("-setup.exe") && !a.name.ends_with(".sha256"))
-            .or_else(|| {
+            .find(|a| is_installer(&a.name, "-setup.exe"))
+            .or_else(|| assets.iter().find(|a| is_installer(&a.name, ".exe"))),
+        "linux" => {
+            let preferred_ext = if prefer_rpm { ".rpm" } else { ".deb" };
+            let fallback_ext = if prefer_rpm { ".deb" } else { ".rpm" };
+            let arch_hints: &[&str] = if is_arm {
+                &["arm64", "aarch64"]
+            } else {
+                &["amd64", "x86_64"]
+            };
+            let pick = |ext: &str| {
                 assets
                     .iter()
-                    .find(|a| a.name.ends_with(".exe") && !a.name.ends_with(".sha256"))
-            }),
-        "linux" => {
-            let arch_hint = if is_arm { "arm64" } else { "amd64" };
-            assets
-                .iter()
-                .find(|a| {
-                    a.name.ends_with(".deb")
-                        && a.name.contains(arch_hint)
-                        && !a.name.ends_with(".sha256")
-                })
-                .or_else(|| {
-                    assets
-                        .iter()
-                        .find(|a| a.name.ends_with(".deb") && !a.name.ends_with(".sha256"))
-                })
+                    .find(|a| {
+                        is_installer(&a.name, ext) && arch_hints.iter().any(|h| a.name.contains(h))
+                    })
+                    .or_else(|| assets.iter().find(|a| is_installer(&a.name, ext)))
+            };
+            pick(preferred_ext).or_else(|| pick(fallback_ext))
         }
         _ => None,
     }
+}
+
+/// Return the pinned Ed25519/minisign public key configured via runtime `XGPU_RELEASE_PUBLIC_KEY`
+/// or compile-time `option_env!("XGPU_RELEASE_PUBLIC_KEY")`.
+pub fn resolved_release_public_key() -> Option<String> {
+    if let Ok(val) = std::env::var("XGPU_RELEASE_PUBLIC_KEY") {
+        let trimmed = val.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    option_env!("XGPU_RELEASE_PUBLIC_KEY")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+}
+
+/// Return true if cryptographic `.minisig` verification is strictly required.
+pub fn require_signed_releases() -> bool {
+    if resolved_release_public_key().is_some() {
+        return true;
+    }
+    matches!(
+        std::env::var("XGPU_REQUIRE_SIGNED_RELEASES")
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
+        "1" | "true" | "yes"
+    )
+}
+
+/// Verify raw bytes against a standard `minisign` Ed25519 detached signature (`.minisig`) and
+/// public key (single-line base64 `RW...` or two-line `.pub` box format).
+pub fn verify_minisign_signature(
+    bytes: &[u8],
+    signature_text: &str,
+    public_key_text: &str,
+) -> Result<(), String> {
+    let trimmed_key = public_key_text.trim();
+    let pk = if trimmed_key.contains('\n') {
+        PublicKey::decode(trimmed_key)
+    } else {
+        PublicKey::from_base64(trimmed_key)
+    }
+    .map_err(|e| format!("Invalid minisign release public key: {e}"))?;
+
+    let sig = Signature::decode(signature_text.trim())
+        .map_err(|e| format!("Invalid minisign signature format: {e}"))?;
+
+    pk.verify(bytes, &sig, false)
+        .map_err(|e| format!("Minisign cryptographic signature verification failed: {e}"))
 }
 
 /// Extract the 64-character hex SHA-256 hash from a standard `sha256sum` file.
@@ -174,11 +257,25 @@ async fn fetch_public_releases(repo: &str) -> Result<Vec<GhRelease>, String> {
 async fn download_verified_bytes(
     download_url: &str,
     sha256_url: Option<&str>,
+    signature_url: Option<&str>,
     label: &str,
-) -> Result<(Vec<u8>, String), String> {
+) -> Result<(Vec<u8>, String, bool), String> {
     let sha_url = sha256_url.ok_or_else(|| {
         format!("Refusing to install {label} release without published .sha256 checksum")
     })?;
+
+    let pubkey = resolved_release_public_key();
+    let must_verify_sig = require_signed_releases();
+    if must_verify_sig && pubkey.is_none() {
+        return Err(format!(
+            "Refusing to install {label} release: XGPU_REQUIRE_SIGNED_RELEASES is enabled but no XGPU_RELEASE_PUBLIC_KEY is configured"
+        ));
+    }
+    if pubkey.is_some() && signature_url.is_none() {
+        return Err(format!(
+            "Refusing to install {label} release without published .minisig signature (pinned key is active)"
+        ));
+    }
 
     let client = reqwest::Client::builder()
         .user_agent(USER_AGENT)
@@ -210,7 +307,24 @@ async fn download_verified_bytes(
         .map_err(|e| format!("Read {label} failed: {e}"))?;
 
     let verified_hex = verify_sha256(&bytes, &expected)?;
-    Ok((bytes.to_vec(), verified_hex))
+
+    let mut signature_verified = false;
+    if let (Some(pk), Some(sig_url)) = (pubkey.as_deref(), signature_url) {
+        let sig_text = client
+            .get(sig_url)
+            .send()
+            .await
+            .map_err(|e| format!("Download .minisig failed: {e}"))?
+            .error_for_status()
+            .map_err(|e| format!("Signature HTTP error: {e}"))?
+            .text()
+            .await
+            .map_err(|e| format!("Read .minisig failed: {e}"))?;
+        verify_minisign_signature(&bytes, &sig_text, pk)?;
+        signature_verified = true;
+    }
+
+    Ok((bytes.to_vec(), verified_hex, signature_verified))
 }
 
 pub async fn check_latest_release(
@@ -219,6 +333,7 @@ pub async fn check_latest_release(
 ) -> Result<ReleaseInfo, String> {
     let asset_name = expected_asset_name(std::env::consts::OS, std::env::consts::ARCH)?;
     let sha_name = format!("{asset_name}.sha256");
+    let sig_name = format!("{asset_name}.minisig");
     let releases = fetch_public_releases(repo).await?;
 
     for rel in releases {
@@ -231,11 +346,17 @@ pub async fn check_latest_release(
                 .iter()
                 .find(|a| a.name == sha_name)
                 .map(|a| a.browser_download_url.clone());
+            let sig_url = rel
+                .assets
+                .iter()
+                .find(|a| a.name == sig_name)
+                .map(|a| a.browser_download_url.clone());
             return Ok(ReleaseInfo {
                 tag: rel.tag_name,
                 asset_name: asset.name.clone(),
                 download_url: asset.browser_download_url.clone(),
                 sha256_url: sha_url,
+                signature_url: sig_url,
                 published_at: rel.published_at,
             });
         }
@@ -342,9 +463,10 @@ pub async fn download_and_install_release(
     release: &ReleaseInfo,
     target_path: Option<&Path>,
 ) -> Result<SyncResult, String> {
-    let (bytes, verified_hex) = download_verified_bytes(
+    let (bytes, verified_hex, signature_verified) = download_verified_bytes(
         &release.download_url,
         release.sha256_url.as_deref(),
+        release.signature_url.as_deref(),
         "agent",
     )
     .await?;
@@ -374,6 +496,7 @@ pub async fn download_and_install_release(
         installed_path: dest.to_string_lossy().to_string(),
         sha256: verified_hex,
         verified: true,
+        signature_verified,
     })
 }
 
@@ -396,6 +519,12 @@ pub async fn check_desktop_update(
                 .iter()
                 .find(|a| a.name == sha_name)
                 .map(|a| a.browser_download_url.clone());
+            let sig_name = format!("{}.minisig", asset.name);
+            let sig_url = rel
+                .assets
+                .iter()
+                .find(|a| a.name == sig_name)
+                .map(|a| a.browser_download_url.clone());
             let update_available = is_newer_version(current_version, &rel.tag_name);
             return Ok(DesktopUpdateInfo {
                 current_version: current_version.to_string(),
@@ -404,6 +533,7 @@ pub async fn check_desktop_update(
                 asset_name: asset.name.clone(),
                 download_url: asset.browser_download_url.clone(),
                 sha256_url: sha_url,
+                signature_url: sig_url,
                 published_at: rel.published_at,
             });
         }
@@ -418,9 +548,10 @@ pub async fn check_desktop_update(
 pub async fn download_and_launch_desktop_update(
     info: &DesktopUpdateInfo,
 ) -> Result<DesktopUpdateResult, String> {
-    let (bytes, verified_hex) = download_verified_bytes(
+    let (bytes, verified_hex, signature_verified) = download_verified_bytes(
         &info.download_url,
         info.sha256_url.as_deref(),
+        info.signature_url.as_deref(),
         "XGPU Desktop",
     )
     .await?;
@@ -443,6 +574,7 @@ pub async fn download_and_launch_desktop_update(
         installer_path: dest_str,
         sha256: verified_hex,
         verified: true,
+        signature_verified,
         launched,
         message,
     })
@@ -603,22 +735,27 @@ pub fn launch_desktop_installer(
 
     #[cfg(target_os = "linux")]
     {
+        let install_cmd = if dest_str.ends_with(".rpm") {
+            format!("sudo dnf install -y \"{dest_str}\"")
+        } else {
+            format!("sudo apt install -y \"{dest_str}\"")
+        };
         if silent {
             return Ok((
                 false,
                 format!(
-                    "Pobrano i zweryfikowano {tag} (SHA-256 OK). Zainstaluj pakiet poleceniem: sudo apt install -y \"{dest_str}\""
+                    "Pobrano i zweryfikowano {tag} (SHA-256 OK). Zainstaluj pakiet poleceniem: {install_cmd}"
                 ),
             ));
         }
         let opened = Command::new("xdg-open").arg(dest).spawn().is_ok();
         let msg = if opened {
             format!(
-                "Pobrano i zweryfikowano {tag} (SHA-256 OK). Otwarto pakiet — lub zainstaluj w terminalu: sudo apt install -y \"{dest_str}\""
+                "Pobrano i zweryfikowano {tag} (SHA-256 OK). Otwarto pakiet — lub zainstaluj w terminalu: {install_cmd}"
             )
         } else {
             format!(
-                "Pobrano i zweryfikowano {tag} (SHA-256 OK). Zainstaluj pakiet poleceniem: sudo apt install -y \"{dest_str}\""
+                "Pobrano i zweryfikowano {tag} (SHA-256 OK). Zainstaluj pakiet poleceniem: {install_cmd}"
             )
         };
         Ok((opened, msg))
@@ -866,5 +1003,64 @@ mod tests {
         assert!(ps1.contains("--auto-start-agent"));
         assert!(ps1.contains(r"D:\Software\New folder\XGPU Desktop\xgpu-desktop.exe"));
         assert!(build_windows_silent_upgrade_ps1("bad\npath.exe", None, "log").is_err());
+    }
+
+    #[test]
+    fn verifies_minisign_ed25519_signature_and_rejects_forgery_or_tampering() {
+        // Test-only Ed25519 minisign public keys and detached signature fixture (no secret key).
+        const TEST_PK: &str = "RWQRIjNEVWZ3QiFS+NGbeR0kRTJC4V8uq2y3z/p7al7TAJeWDgaYgdsS";
+        const WRONG_PK: &str = "RWQRIjNEVWZ3mTMuvo0ny3Mjs6QBwcE7XdZLzMDhDs2hwrXRGgN3moXl";
+        const TEST_SIG: &str = concat!(
+            "untrusted comment: signature from xgpu test key\n",
+            "RUQRIjNEVWZ3QtBREzrgmnF2n0l7y2oVV5bxVvXw03BcW2nfJplCKrGh+CJWKmwh8POHtaMRtOd4SiK1Bf6Dn8srOXfa+tlMwgg=\n",
+            "trusted comment: timestamp:1735560000\tfile:xgpu-agent-linux-amd64\n",
+            "2DIm3Yjk6B5x0tPCrLm4dnEarXOIzxf2gKseWlahH0cirNJrsZm1vK9kE0HWFmihpMuuliNkzc0OkaKCnMMwBg==\n"
+        );
+        let payload = b"xgpu-verified-release-payload";
+
+        assert!(verify_minisign_signature(payload, TEST_SIG, TEST_PK).is_ok());
+
+        // Also supports 2-line minisign .pub box format.
+        let pk_box = format!("untrusted comment: xgpu test public key\n{TEST_PK}\n");
+        assert!(verify_minisign_signature(payload, TEST_SIG, &pk_box).is_ok());
+
+        // Tampered payload MUST fail.
+        assert!(verify_minisign_signature(b"tampered-release-payload", TEST_SIG, TEST_PK).is_err());
+
+        // Wrong public key MUST fail.
+        assert!(verify_minisign_signature(payload, TEST_SIG, WRONG_PK).is_err());
+
+        // Malformed signature MUST fail.
+        assert!(verify_minisign_signature(payload, "not-a-signature", TEST_PK).is_err());
+    }
+
+    #[test]
+    fn selects_rpm_on_rpm_linux_and_deb_on_debian_linux() {
+        let assets = vec![
+            GhAsset {
+                name: "XGPU.Desktop_0.9.4_amd64.deb".into(),
+                browser_download_url: "https://example.invalid/desktop.deb".into(),
+            },
+            GhAsset {
+                name: "XGPU.Desktop-0.9.4-1.x86_64.rpm".into(),
+                browser_download_url: "https://example.invalid/desktop.rpm".into(),
+            },
+            GhAsset {
+                name: "XGPU.Desktop-0.9.4-1.x86_64.rpm.minisig".into(),
+                browser_download_url: "https://example.invalid/desktop.rpm.minisig".into(),
+            },
+        ];
+        assert_eq!(
+            select_desktop_asset_with_pkg_kind(&assets, "linux", "x86_64", false)
+                .unwrap()
+                .name,
+            "XGPU.Desktop_0.9.4_amd64.deb"
+        );
+        assert_eq!(
+            select_desktop_asset_with_pkg_kind(&assets, "linux", "x86_64", true)
+                .unwrap()
+                .name,
+            "XGPU.Desktop-0.9.4-1.x86_64.rpm"
+        );
     }
 }
