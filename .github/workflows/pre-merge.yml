@@ -179,12 +179,16 @@ jobs:
           XGPU_RELEASE_PUBLIC_KEY: ${{ vars.XGPU_RELEASE_PUBLIC_KEY }}
         run: npm run tauri -- build --bundles ${{ matrix.platform == 'windows' && 'nsis' || 'deb,rpm' }}
       - name: Authenticode sign Windows installer (when certificate secret is configured)
-        if: inputs.keep_bundles && matrix.platform == 'windows' && secrets.WINDOWS_CERTIFICATE_BASE64 != ''
+        if: inputs.keep_bundles && matrix.platform == 'windows'
         shell: pwsh
         env:
           WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
+          if (-not $env:WINDOWS_CERTIFICATE_BASE64) {
+            Write-Host "WINDOWS_CERTIFICATE_BASE64 not configured — skipping Authenticode signing"
+            exit 0
+          }
           $pfx = Join-Path $env:RUNNER_TEMP "xgpu-codesign.pfx"
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_BASE64))
           try {
